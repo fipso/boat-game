@@ -28,10 +28,11 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
 /* vessels */
 .bays { display: flex; }
-#hud .bay { position: relative; width: 150px; height: 138px; padding: 12px 13px; display: grid; grid-template-rows: 16px 44px 1fr; align-items: start; transition: background .16s, color .16s; }
+.bay { position: relative; width: 150px; height: 138px; transition: background .16s, color .16s; }
+#hud .pick { position: absolute; inset: 0; width: 100%; padding: 12px 13px; display: grid; grid-template-rows: 16px 36px 1fr; align-items: start; }
 .bay + .bay::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 2px; background: linear-gradient(90deg, var(--cut) 50%, rgb(255 255 255 / .8) 50%); }
-#hud .bay:hover { background: rgb(255 255 255 / .45); }
-#hud .bay.on { background: linear-gradient(var(--slate-2), var(--slate)); color: #fff; }
+.bay:hover { background: rgb(255 255 255 / .45); }
+.bay.on { background: linear-gradient(var(--slate-2), var(--slate)); color: #fff; }
 .bay.on::before, .bay.on + .bay::before { opacity: 0; }
 .bay .profile { width: 100%; align-self: end; overflow: visible; }
 .profile .hull { fill: currentColor; } .profile .lost { fill: none; stroke: var(--alarm); stroke-width: 1; opacity: 0; } .hurt .profile .lost { opacity: 1; }
@@ -40,6 +41,18 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .bay.on .key { color: #9fb0b9; }
 .bay.hit { animation: hit .9s steps(2) 3; } @keyframes hit { 50% { background: var(--alarm); color: #fff; } }
 .bay.lost { opacity: .45; } .bay.lost .hull { display: none; }
+
+/* crew stations: lit while the crew does the job on its own, ticks show how good it is */
+.crew { position: absolute; left: 13px; right: 13px; top: 74px; display: flex; gap: 4px; }
+#hud .crew button { position: relative; flex: 1; height: 28px; display: grid; justify-items: center; padding-top: 4px; color: var(--ink); background: rgb(255 255 255 / .5); clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px); transition: background .16s, color .16s; }
+#hud .crew button:hover { background: #fff; } #hud .on > .crew button { color: #fff; background: rgb(255 255 255 / .16); } #hud .on > .crew button:hover { background: rgb(255 255 255 / .3); }
+#hud .crew button.on { color: #fff; background: #0b7c8c; } #hud .crew button.on:hover { background: #0d8e9f; }
+#hud .crew button.none { opacity: .3; cursor: default; } #hud .crew button.busy { animation: hit .5s steps(2) infinite; }
+.crew svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; } .crew .dot { fill: currentColor; stroke: none; }
+.crew button span { position: absolute; bottom: 3px; left: 0; right: 0; display: flex; justify-content: center; gap: 2px; } .crew i { width: 5px; height: 2px; background: currentColor; }
+.brief { position: absolute; bottom: calc(100% + 8px); display: none; z-index: 1; filter: drop-shadow(0 5px 14px rgb(3 30 48 / .4)); pointer-events: none; } .brief.open { display: block; }
+.brief > div { width: 262px; padding: 12px 14px 13px; background: linear-gradient(var(--plate-hi), var(--plate)); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+.brief p { margin: 5px 0 0; font-size: 12px; line-height: 1.45; } .brief .skill { color: var(--ink-2); } .brief .skill b { color: var(--ink); }
 
 /* helm */
 .helm { width: 206px; }
@@ -67,7 +80,7 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .modes svg { width: 18px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .fishwrap { position: relative; } #hud .fishwrap .arm { width: 178px; }
 
-.guard { width: 172px; } .guard .cells { margin: 5px 0 6px; } .posture { margin-top: auto; grid-template-columns: repeat(3, 1fr); height: 26px; } .posture .lever { width: calc(33.33% - 4px); }
+.guard { width: 172px; } .guard .cells { margin: 5px 0 6px; } .posture { margin-top: auto; grid-template-columns: 1fr 1fr; height: 26px; } .posture .lever { width: calc(50% - 4px); }
 .sense { width: 112px; gap: 6px; } .stock svg { margin: auto 0; fill: currentColor; } .stock .empty { opacity: .16; } .stock p { margin: 0; font-size: 12px; } #hud .sense button.switch { display: flex; justify-content: space-between; align-items: center; height: 24px; }
 .rocker { position: relative; width: 38px; height: 18px; background: #b4c0c5; box-shadow: inset 0 1px 3px rgb(23 36 44 / .5); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); } .rocker::after { content: ''; position: absolute; top: 2px; bottom: 2px; left: 2px; width: 16px; background: var(--ink-2); transition: transform .16s, background .16s; } .on > .rocker { background: var(--aqua); } .on > .rocker::after { transform: translateX(18px); background: #fff; }
 #hud .ping { position: relative; margin-top: auto; height: 46px; display: flex; align-items: center; gap: 9px; } .ping svg { width: 44px; height: 44px; flex: none; } .ping circle { fill: none; stroke: var(--ink); } .ping .core { fill: var(--ink); stroke: none; } .ping .cool { stroke: var(--aqua); stroke-width: 3; transform: rotate(-90deg); transform-origin: 22px 22px; } #hud .ping:hover .core { fill: var(--aqua); } #hud .ping:disabled .core { fill: var(--ink-2); }
@@ -109,7 +122,7 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .title h1 { margin: 0; font-size: clamp(56px, 9.5vw, 148px); line-height: .92; letter-spacing: -.045em; font-weight: 700; } .title .lead { margin: 26px 0 0; max-width: 46ch; font-size: 16px; line-height: 1.5; } .title .lead b { display: block; font-size: 19px; margin-bottom: 4px; }
 .row { display: flex; gap: 10px; margin-top: 28px; }
 #hud .go { height: 52px; padding: 0 30px; font-size: 16px; font-weight: 700; color: var(--ink); background: linear-gradient(#fff, var(--plate)); clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); text-shadow: none; transition: transform .12s; } #hud .go:hover { transform: translateY(-2px); } #hud .go:active { transform: translateY(1px); } #hud .go.alt { background: rgb(255 255 255 / .2); color: #fff; font-weight: 400; } #hud .go:disabled { opacity: .6; transform: none; }
-.card { place-content: center; background: rgb(4 44 70 / .42); } .card > div { width: min(760px, 92vw); padding: 34px 40px 36px; background: linear-gradient(var(--plate-hi), var(--plate)); clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px); } .card h2 { margin: 0 0 18px; font-size: 30px; letter-spacing: -.02em; } .card p { margin: 0 0 6px; font-size: 15px; line-height: 1.5; }
+.card { place-content: safe center; overflow: auto; background: rgb(4 44 70 / .42); } .card > div { width: min(760px, 92vw); padding: 34px 40px 36px; background: linear-gradient(var(--plate-hi), var(--plate)); clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px); } .card h2 { margin: 0 0 18px; font-size: 30px; letter-spacing: -.02em; } .card p { margin: 0 0 6px; font-size: 15px; line-height: 1.5; }
 .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0 38px; } .keys div { display: grid; grid-template-columns: 122px 1fr; gap: 12px; padding: 8px 0; border-top: 1px solid var(--cut); } .keys b { font-weight: 700; } .card #go2, .card .go { background: var(--slate) !important; color: #fff !important; }
 .load { font-size: 15px; }
 @media (max-width: 720px) { .keys { grid-template-columns: 1fr; } .orders { width: 200px; } }

@@ -8,18 +8,8 @@ import { World } from '../server/world.js';
 import { DRAFT } from '../shared/config.js';
 import { planCourse } from '../shared/course.js';
 import { dist, rng } from '../shared/math.js';
-/** @import { Mission, Spawn } from '../server/missions/index.js' */
+import { arena, run } from './arena.js';
 /** @import { ServerMessage, Snapshot, TorpedoMode } from '../shared/types.js' */
-
-/** Open sea with nothing in it. @param {Spawn[]} blue @param {Spawn[]} red @returns {World} */
-function arena(blue, red) {
-  /** @type {Mission} */
-  const m = { id: 't', title: 't', brief: '', map: { seed: 5, size: 14000, groups: 0, clear: [] }, units: { blue, red }, goals: { blue: [], red: [] } };
-  const w = new World(m, 3); w.auto.red = false;
-  return w;
-}
-/** @param {World} w @param {number} seconds @param {() => boolean} [until] */
-function run(w, seconds, until) { for (let i = 0; i < seconds * 20; i++) { w.step(); if (until?.()) return true; } return false; }
 
 test('every unit spawns in water it can float in', () => {
   for (const m of Object.values(missions)) {

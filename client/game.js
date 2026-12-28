@@ -1,7 +1,7 @@
-import { BUOY, DEPTH_STOPS, FIX_ERROR, MISSILE_DEPTH, TORPEDO, UNITS } from '../shared/config.js';
+import { BUOY, DEPTH_STOPS, FIX_ERROR, FORMATION, MISSILE_DEPTH, TORPEDO, UNITS } from '../shared/config.js';
 import { bend, createNav, planCourse, searchPattern } from '../shared/course.js';
 import { clamp, dist, headingTo } from '../shared/math.js';
-/** @import { ContactView, SearchPattern, TorpedoMode, UnitView, Vec2, WeaponView } from '../shared/types.js' */
+/** @import { ContactView, SearchPattern, Station, TorpedoMode, UnitView, Vec2, WeaponView } from '../shared/types.js' */
 /** @import { Session } from './net.js' */
 /** @import { World3D } from './view/world3d.js' */
 /** @import { Terrain } from '../shared/terrain.js' */
@@ -46,6 +46,8 @@ export class Game {
   get picked() { return this.selected.map((id) => this.units.find((u) => u.id === id)).filter((u) => u !== undefined); }
   /** @returns {UnitView | undefined} */
   get lead() { return this.picked[0]; }
+  /** Selected vessels that take helm orders. One that follows another selected vessel gets them through its leader. */
+  get helms() { return this.picked.filter((u) => u.leader === null || !this.selected.includes(u.leader)); }
 
   /** @param {number[]} ids @param {boolean} [add] */
   select(ids, add = false) {
@@ -107,9 +109,9 @@ export class Game {
 
   /** Destination per vessel, keeping the group's shape. @param {Vec2} to @param {number | null} h @returns {{ unit: UnitView, to: Vec2 }[]} */
   formation(to, h) {
-    const g = this.picked; if (!g.length) return [];
-    const dir = h ?? headingTo(g[0], to), slots = [[0, 0], [-190, 230], [-190, -230]];
-    return g.map((unit, i) => { const [f, s] = slots[i % 3]; return { unit, to: { x: to.x + Math.cos(dir) * f - Math.sin(dir) * s, z: to.z + Math.sin(dir) * f + Math.cos(dir) * s } }; });
+    const g = this.helms; if (!g.length) return [];
+    const dir = h ?? headingTo(g[0], to);
+    return g.map((unit, i) => { const [f, s] = FORMATION[i % FORMATION.length]; return { unit, to: { x: to.x + Math.cos(dir) * f - Math.sin(dir) * s, z: to.z + Math.sin(dir) * f + Math.cos(dir) * s } }; });
   }
   /** Recomputes the preview while the right button is held. */
   plan() {
@@ -158,6 +160,17 @@ export class Game {
       else if (u.torpedoes) this.session.order({ type: 'torpedo', unit: u.id, path: bend(u, { x: u.x + (aim.x - u.x) * 0.85, z: u.z + (aim.z - u.z) * 0.85 }, { x: (u.x + aim.x) / 2, z: (u.z + aim.z) / 2 }), mode: 'search', pattern: 'snake' });
     }
   }
+
+  // ---- crew
+
+  /** Hands a job to the crews, or takes it back once all of them have it. @param {Station} station @param {UnitView[]} [units] */
+  delegate(station, units = this.picked) {
+    // Several vessels form up on the first. One alone joins whoever sails on their own.
+    const first = station === 'follow' && units.length > 1 ? units[0] : null, able = units.filter((u) => u !== first && u.crew[station].level > 0), on = !able.every((u) => u.crew[station].on);
+    for (const u of able) this.session.order({ type: 'crew', unit: u.id, station, on, leader: first?.id });
+  }
+  /** Sends the selected vessels after another one. @param {UnitView} lead */
+  followTo(lead) { for (const u of this.picked) if (u !== lead) this.session.order({ type: 'crew', unit: u.id, station: 'follow', on: true, leader: lead.id }); }
 
   // ---- diving
 

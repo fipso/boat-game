@@ -137,6 +137,12 @@ export class Overlay {
       c.restore();
     }
     if (!spec.sub && !dive && this.inside(top)) { const y = top.y + Math.max(20, px * 0.13 + 14) + (small > 0 ? 10 : 0); this.name(u.name, top.x, y, on, 'center'); }
+    const mate = on ? g.units.find((o) => o.id === u.leader) : undefined; if (mate) { this.trace([u, mate]); this.stroke(WHITE, 1, 0.4, [1.5, 5]); }
+    if (!dive && this.inside(top)) {
+      const y = top.y + (spec.sub ? small > 0.5 ? 45 : 34 : Math.max(20, px * 0.13 + 14) + (small > 0 ? 10 : 0) + 15), x = spec.sub && small <= 0.5 ? top.x + 13 : top.x, align = x === top.x ? 'center' : 'left';
+      if (u.dodging) this.text('Dodging', x, y, { align, size: 11, bold: true, color: RED });
+      else if (hot && !on && g.selected.length && !spec.sub) this.text('Right click to follow', x, y, { align, size: 11, alpha: 0.85 });
+    }
     if (u.gunAt) { this.ring(u.gunAt.x, u.gunAt.z, 45); this.stroke(RED, 1.25, 0.9, [4, 4]); }
     if (u.id === g.lead?.id && !g.arm && g.view.cam.H > 6000 && u.radar) { this.ring(u.x, u.z, spec.radar); this.stroke(WHITE, 1, 0.28); const s = this.at(u.x, 0, u.z - spec.radar); this.text(`Radar ${km(spec.radar)} km`, s.x, s.y - 6, { align: 'center', size: 11, alpha: 0.6 }); }
   }

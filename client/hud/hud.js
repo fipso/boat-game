@@ -1,8 +1,8 @@
-import { KNOT, PING, SPEED_LEVELS, UNITS } from '../../shared/config.js';
+import { CREW, KNOT, km, PING, SPEED_LEVELS, UNITS } from '../../shared/config.js';
 import { bearing } from '../../shared/math.js';
 import { profile } from './profiles.js';
 import './hud.css';
-/** @import { GameEvent, Objective, Posture, TorpedoMode, UnitClass, UnitView } from '../../shared/types.js' */
+/** @import { GameEvent, Objective, Posture, Station, TorpedoMode, UnitClass, UnitView } from '../../shared/types.js' */
 /** @import { Arm, Game } from '../game.js' */
 /** @import { Sound } from '../audio/sound.js' */
 
@@ -23,6 +23,23 @@ const ICON = {
   sound: '<svg viewBox="0 0 18 14"><path class="cone" d="M1 5h3l4-3.500v11L4 9H1z"/><path class="waves" d="M11 4.500a4 4 0 0 1 0 5M13.500 2.500a7 7 0 0 1 0 9"/><path class="cross" d="M11.500 4.500l5 5M16.500 4.500l-5 5"/></svg>',
   pause: '<svg viewBox="0 0 11 11"><path d="M1.500 0h3v11h-3zM6.500 0h3v11h-3z"/></svg>',
 };
+const many = (/** @type {number} */ n, /** @type {string} */ thing) => `${n} ${thing}${n > 1 ? 's' : ''}`;
+/**
+ * The stations of a crew, in the order of their keys on the console.
+ * @type {{ id: Station, name: string, key: string, icon: string, job: (sub: boolean) => string, skill: (level: number, sub: boolean) => string }[]}
+ */
+const STATIONS = [
+  { id: 'attack', name: 'Attack', key: 'A', icon: '<circle cx="8" cy="8" r="4.500"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4"/>',
+    job: (sub) => (sub ? 'Fires torpedoes at known contacts. Missiles stay with you, because they give the boat away.' : 'Fires guns, missiles and torpedoes at known contacts.'),
+    skill: (n, sub) => { const s = CREW.attack[n - 1]; return `${sub ? '' : `${many(s.salvo, 'missile')} per ship, `}${many(s.fish, 'torpedo').replace('os', 'oes')} per submarine. Keeps ${Math.round(s.reserve * 100)}% of the stock for you.`; } },
+  { id: 'sonar', name: 'Sonar', key: 'S', icon: '<circle class="dot" cx="8" cy="13" r="1.500"/><path d="M4.500 9.500a5 5 0 0 1 7 0M1.800 6.500a8.800 8.800 0 0 1 12.400 0"/>',
+    job: () => 'Drops buoys around submarines. Pings only when a torpedo has already found you.',
+    skill: (n) => { const s = CREW.sonar[n - 1]; return `${many(s.count, 'buoy')} per contact${s.ping ? `, keeps pinging for ${s.ping} s` : ''}.`; } },
+  { id: 'dodge', name: 'Dodge', key: 'D', icon: '<path d="M4 14.500v-3.500c0-4 7-3 7-7.500M8 6l3-3.500 3 3.500"/>',
+    job: () => 'Steers clear of torpedoes, then goes back to the old course.', skill: (n) => `Reacts at ${km(CREW.dodge[n - 1].range)} km.` },
+  { id: 'follow', name: 'Follow', key: 'G', icon: '<path d="M8 1.500l2.500 5h-5zM3.500 9l2.500 5H1zM12.500 9l2.500 5h-5z"/>',
+    job: () => 'Keeps formation with another vessel. Right click a vessel to choose which. Any helm order leaves it.', skill: () => '' },
+];
 /** @type {Record<TorpedoMode, string>} */
 const MODE = { direct: 'Direct', search: 'Search', wait: 'Wait' };
 const PATTERN = { snake: 'Snaking', circle: 'Circling', spiral: 'Spiralling' };
@@ -39,7 +56,7 @@ export class Hud {
     this.bays = [];
     this.cls = ''; this.wait = 0; this.goalKey = '';
 
-    this.console = el(`<div class="console"><div class="plate"><div class="bays"></div>
+    this.console = el(`<div class="console"><div class="brief" role="tooltip"><div></div></div><div class="plate"><div class="bays"></div>
       <div class="cell helm"><div class="cap"><span data-name></span><span class="key" data-role></span></div>
         <div class="speed"><b data-kn>0</b><span>kn</span><span class="hdg num" data-hdg></span></div>
         <div class="telegraph" role="group" aria-label="Engine order"><i class="lever"></i>${SPEED_LEVELS.map((l, i) => `<button data-level="${i}">${l.name}</button>`).join('')}</div>
@@ -58,6 +75,7 @@ export class Hud {
       ['Q', 'Torpedo. Press again for direct, search or wait.'], ['W, E, R', 'Missile, gun, sonar buoy.'],
       ['Press and pull', 'While aiming a torpedo, bends its path.'], ['T', 'Change the search pattern.'],
       ['F', 'Active ping. Finds them, and they hear you.'], ['+ and −', 'Engine order. Slow is quiet.'],
+      ['A, S, D, G', 'Let the crew attack, listen, dodge or follow.'], ['Right click your own', 'The selected vessels follow it.'],
       ['1, 2, 3, 4', 'Pick a vessel, or all of them.'], ['Space, H, M', 'Pause, this list, sound on or off.'],
     ].map(([a, b]) => `<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><div class="row"><button class="go">Close</button></div></div></div>`);
     this.title = el(`<div class="sheet title glass open"><h1>Boat<br>Game</h1><p class="lead"><b></b><span></span></p><div class="row"><button class="go" data-start>Set sail</button><button class="go alt" data-help>Controls</button></div></div>`);
@@ -67,8 +85,9 @@ export class Hud {
 
     this.console.addEventListener('click', (e) => {
       const b = /** @type {Element} */ (e.target).closest('button'); if (!b) return; const g = this.game, d = /** @type {HTMLElement} */ (b).dataset; b.blur();
-      if (d.unit) { const id = Number(d.unit); if (g.selected.length === 1 && g.selected[0] === id && !e.shiftKey) { const u = g.units.find((o) => o.id === id); if (u) g.view.lookAt(u.x, u.z, Math.min(g.view.goal.H, 1200)); } g.select([id], e.shiftKey); }
-      else if (d.level) for (const u of g.picked) g.session.order({ type: 'speed', unit: u.id, level: Number(d.level) });
+      if (d.crew) { const u = g.units.find((o) => o.id === Number(d.of)); if (u) g.delegate(/** @type {Station} */ (d.crew), [u]); }
+      else if (d.unit) { const id = Number(d.unit); if (g.selected.length === 1 && g.selected[0] === id && !e.shiftKey) { const u = g.units.find((o) => o.id === id); if (u) g.view.lookAt(u.x, u.z, Math.min(g.view.goal.H, 1200)); } g.select([id], e.shiftKey); }
+      else if (d.level) for (const u of g.helms) g.session.order({ type: 'speed', unit: u.id, level: Number(d.level) });
       else if (d.mode) { const m = /** @type {TorpedoMode} */ (d.mode); if (g.arm === 'torpedo' && g.mode === m && m === 'search') g.cyclePattern(); g.mode = m; if (g.arm !== 'torpedo') g.toggleArm('torpedo'); }
       else if (d.arm) { const u = g.lead; if (d.arm === 'gun' && u?.gunAt && g.arm !== 'gun') g.session.order({ type: 'ceasefire', unit: u.id }); else g.toggleArm(/** @type {Arm} */ (d.arm)); }
       else if (d.posture) for (const u of g.picked) g.session.order({ type: 'posture', unit: u.id, posture: /** @type {Posture} */ (d.posture) });
@@ -76,6 +95,8 @@ export class Hud {
       else if (d.ping !== undefined && g.lead) g.session.order({ type: 'ping', unit: g.lead.id });
       this.refresh();
     });
+    for (const type of ['pointerover', 'focusin']) this.console.addEventListener(type, (e) => this.showBrief(/** @type {Element} */ (e.target).closest('[data-crew]')));
+    for (const type of ['pointerleave', 'focusout']) this.console.addEventListener(type, () => this.showBrief(this.console.querySelector('[data-crew]:hover')));
     this.clock.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (!b) return; b.blur(); if (b.dataset.sound !== undefined) { this.openMixer(!this.mixer.classList.contains('open')); return; } const r = Number(b.dataset.rate); if (r) { this.game.session.pause(false); this.game.session.speed(r); } else this.togglePause(); });
     this.tag.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (b && this.game.fish !== null) this.game.session.order({ type: 'wake', weapon: this.game.fish, delay: Number(b.dataset.wake) }); });
     this.mixer.addEventListener('input', (e) => { const i = /** @type {HTMLInputElement} */ (e.target); sound.setLevel(/** @type {'music' | 'effects'} */ (i.dataset.mix), Number(i.value) / 100); this.showMix(); });
@@ -143,15 +164,25 @@ export class Hud {
     if (s.result && !this.end.classList.contains('open')) this.finish(s.result, s.time, s.units);
   }
 
+  /** Tells what a crew station does, on a plate above it. @param {Element | null} key */
+  showBrief(key) {
+    const box = /** @type {HTMLElement} */ ($(this.console, '.brief')), d = key instanceof HTMLElement ? key.dataset : null, u = this.game.units.find((o) => o.id === Number(d?.of)), s = STATIONS.find((o) => o.id === d?.crew);
+    box.classList.toggle('open', !!u && !!s); if (!u || !s || !key) return;
+    const { level } = u.crew[s.id], max = CREW[s.id].length, sub = UNITS[u.cls].sub;
+    $(box, 'div').innerHTML = `<div class="cap"><span>${s.name}</span><span class="key">${s.key}</span></div><p>${level ? s.job(sub) : `${u.name} has no crew for this.`}</p>${level && max > 1 ? `<p class="skill"><b>Level ${level} of ${max}</b> ${s.skill(level, sub)}</p>` : ''}`;
+    const bay = /** @type {HTMLElement} */ (key.closest('.bay')); box.style.left = `${bay.offsetLeft + 20}px`;
+  }
+
   /** @param {UnitView[]} units */
   makeBays(units) {
-    this.bays = units.map((u, i) => { const n = el(`<button class="bay" data-unit="${u.id}"><span class="cap"><span>${u.name}</span><span class="key">${i + 1}</span></span>${profile(u.cls, `hp${u.id}`)}<dl><span class="num" data-kn></span><span data-info></span></dl></button>`); $(this.console, '.bays').append(n); return { id: u.id, cls: u.cls, name: u.name, el: n }; });
+    this.bays = units.map((u, i) => { const n = el(`<div class="bay"><button class="pick" data-unit="${u.id}"><span class="cap"><span>${u.name}</span><span class="key">${i + 1}</span></span>${profile(u.cls, `hp${u.id}`)}<dl><span class="num" data-kn></span><span data-info></span></dl></button><div class="crew" role="group" aria-label="Crew of ${u.name}">${STATIONS.map((s) => `<button data-crew="${s.id}" data-of="${u.id}" aria-label="${s.name}"><svg viewBox="0 0 16 16">${s.icon}</svg>${CREW[s.id].length > 1 ? `<span>${'<i></i>'.repeat(u.crew[s.id].level)}</span>` : ''}</button>`).join('')}</div></div>`); $(this.console, '.bays').append(n); return { id: u.id, cls: u.cls, name: u.name, el: n }; });
   }
   /** @param {{ id: number, cls: UnitClass, el: HTMLElement }} b @param {UnitView | undefined} u */
   bay(b, u) {
-    flag(b.el, 'on', this.game.selected.includes(b.id)); flag(b.el, 'lost', !u); flag(b.el, 'hurt', !!u && u.hp < 0.995); /** @type {HTMLButtonElement} */ (b.el).disabled = !u;
+    flag(b.el, 'on', this.game.selected.includes(b.id)); flag(b.el, 'lost', !u); flag(b.el, 'hurt', !!u && u.hp < 0.995); /** @type {HTMLButtonElement} */ ($(b.el, '.pick')).disabled = !u;
+    for (const k of /** @type {NodeListOf<HTMLButtonElement>} */ (b.el.querySelectorAll('[data-crew]'))) { const id = /** @type {Station} */ (k.dataset.crew), on = !!u?.crew[id].on; flag(k, 'on', on); flag(k, 'none', !u?.crew[id].level); flag(k, 'busy', id === 'dodge' && !!u?.dodging); if (k.ariaPressed !== String(on)) k.ariaPressed = String(on); k.disabled = !u; }
     $(b.el, '[data-hp]').setAttribute('width', String(Math.round((u?.hp ?? 0) * 160)));
-    text($(b.el, '[data-kn]'), u ? `${Math.round(u.v / KNOT)} kn` : ''); text($(b.el, '[data-info]'), !u ? 'Lost' : UNITS[u.cls].sub ? (u.depth < 2 ? 'Surfaced' : `−${Math.round(u.depth)} m`) : u.gunAt ? 'Firing' : u.hp < 0.995 ? `Hull ${Math.round(u.hp * 100)}%` : 'Hull intact');
+    text($(b.el, '[data-kn]'), u ? `${Math.round(u.v / KNOT)} kn` : ''); text($(b.el, '[data-info]'), !u ? 'Lost' : u.dodging ? 'Dodging' : UNITS[u.cls].sub ? (u.depth < 2 ? 'Surfaced' : `−${Math.round(u.depth)} m`) : u.gunAt ? 'Firing' : u.hp < 0.995 ? `Hull ${Math.round(u.hp * 100)}%` : u.leader !== null ? `With ${this.bays.find((o) => o.id === u.leader)?.name}` : 'Hull intact');
   }
 
   /** @param {UnitView} u */
@@ -175,7 +206,7 @@ export class Hud {
     if (s.missiles) out.push(`<button class="arm" data-arm="missile" style="width:${s.missiles > 8 ? 122 : 102}px"><span class="cap"><span>Missiles</span><span class="key">W</span></span>${rack(s.missiles, s.missiles > 8 ? 8 : s.missiles > 4 ? 4 : 2, s.missiles > 8 ? 9 : s.missiles > 4 ? 15 : 22)}<span class="foot" data-foot></span></button>`);
     if (s.gun) out.push(`<button class="arm" data-arm="gun" style="width:108px"><span class="cap"><span>Gun</span><span class="key">E</span></span><svg class="art" width="84" height="40" viewBox="0 0 84 40"><path fill="currentColor" d="M6 10L20 6H33L42 13V17H80V21.500H42V26L33 33H20L6 29Z"/><path d="M80 12v14" stroke="currentColor" stroke-width="1.500"/></svg><span class="foot" data-foot></span></button>`);
     if (s.buoys) out.push(`<button class="arm" data-arm="buoy" style="width:98px"><span class="cap"><span>Buoys</span><span class="key">R</span></span>${rack(s.buoys, s.buoys > 4 ? 5 : 4, 11).replaceAll('<rect', '<rect rx="5.500"')}<span class="foot" data-foot></span></button>`);
-    if (s.sams) out.push(`<div class="cell guard"><div class="cap"><span>Air defence</span><span class="key" data-sams></span></div><div class="cells">${rack(s.sams, 12, 9)}</div><div class="telegraph posture" role="group" aria-label="Air defence"><i class="lever"></i><button data-posture="hold">Hold</button><button data-posture="defend">Defend</button><button data-posture="free">Free</button></div></div>`);
+    if (s.sams) out.push(`<div class="cell guard"><div class="cap"><span>Air defence</span><span class="key" data-sams></span></div><div class="cells">${rack(s.sams, 12, 9)}</div><div class="telegraph posture" role="group" aria-label="Air defence"><i class="lever"></i><button data-posture="hold">Hold</button><button data-posture="defend">Defend</button></div></div>`);
     out.push(`<div class="cell sense"><div class="cap"><span>${s.radar ? 'Sensors' : 'Sonar'}</span></div>${s.radar ? '<button class="switch" data-radar aria-label="Radar">Radar<i class="rocker"></i></button>' : ''}<button class="ping" data-ping><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" opacity=".3"/><circle cx="22" cy="22" r="13" opacity=".5"/><circle class="cool" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="0 100"/><circle class="core" cx="22" cy="22" r="6.500"/></svg><span>Ping<small data-ping-note>F</small></span></button></div>`);
     $(this.console, '.arms').innerHTML = out.join(''); this.resize();
   }
@@ -193,7 +224,7 @@ export class Hud {
       else { b.querySelectorAll('rect').forEach((n, i) => flag(n, 'empty', i >= left)); text(foot, left ? `${left} left` : 'Empty'); }
     }
     for (const b of /** @type {NodeListOf<HTMLElement>} */ (c.querySelectorAll('[data-mode]'))) flag(b, 'on', b.dataset.mode === g.mode);
-    if (s.sams) { c.querySelectorAll('.guard rect').forEach((n, i) => flag(n, 'empty', i >= u.sams)); text($(c, '[data-sams]'), `${u.sams} SAM`); const at = ['hold', 'defend', 'free'].indexOf(u.posture); /** @type {HTMLElement} */ ($(c, '.posture .lever')).style.transform = `translateX(calc(${at * 100}% + ${at * 4}px))`; c.querySelectorAll('[data-posture]').forEach((b, i) => flag(b, 'on', i === at)); }
+    if (s.sams) { c.querySelectorAll('.guard rect').forEach((n, i) => flag(n, 'empty', i >= u.sams)); text($(c, '[data-sams]'), `${u.sams} SAM`); const at = ['hold', 'defend'].indexOf(u.posture); /** @type {HTMLElement} */ ($(c, '.posture .lever')).style.transform = `translateX(calc(${at * 100}% + ${at * 4}px))`; c.querySelectorAll('[data-posture]').forEach((b, i) => flag(b, 'on', i === at)); }
     if (s.sub) { c.querySelectorAll('.stock path').forEach((n, i) => flag(n, 'empty', i >= u.torpedoes)); text($(c, '[data-stock]'), u.torpedoes ? `${u.torpedoes} on board` : 'Empty'); }
     if (s.radar) flag($(c, '[data-radar]'), 'on', u.radar);
     const ping = /** @type {HTMLButtonElement} */ ($(c, '[data-ping]')); ping.disabled = u.pingIn > 0; $(ping, '.cool').setAttribute('stroke-dasharray', `${Math.round((u.pingIn / PING.cooldown) * 100)} 100`); text($(ping, '[data-ping-note]'), u.pingIn > 0 ? `${Math.ceil(u.pingIn)} s` : 'F');

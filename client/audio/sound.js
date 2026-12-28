@@ -170,6 +170,7 @@ export class Sound {
       if (type === 'move' || type === 'steer' || type === 'wake') this.play('order', { gain: 0.5, rate: o.queue ? 1.1225 : 1 });
       else if (type === 'speed') { const rate = [0.75, 0.84, 1, 1.19][o.level] ?? 1; this.play('bell', { gain: 0.32, rate }); if (o.level) this.play('bell', { gain: 0.4, rate, delay: 0.17, every: 0 }); }
       else if (type === 'depth') { const u = g.units.find((v) => v.id === o.unit); this.play('vent', { gain: 0.4, rate: u && o.depth < u.depth ? 1.3 : 0.9 }); }
+      else if (type === 'crew') this.play('toggle', { gain: 0.6, rate: o.on ? 1.1 : 0.88 });
       else if (type === 'stop' || type === 'ceasefire') this.play('disarm', { gain: 0.5 }); else if (type === 'radar' || type === 'posture' || type === 'gun') this.play('toggle', { gain: 0.6 });
     }
     for (const c of g.session.contacts) if (!was.contacts.has(c.id)) this.play('contact', { gain: 0.5, pan: this.place(c.x, c.z).pan, every: 0.8 });

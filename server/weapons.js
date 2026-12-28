@@ -28,7 +28,7 @@ import { enemyOf } from './world.js';
  * @property {number} [wakeAt]
  * @property {number[]} [fooled] Decoys this torpedo has already passed.
  * @property {Vec2} [goal]
- * @property {string | null} [contact]
+ * @property {string | null} [contact]  What it was fired at.
  * @property {Weapon} [target]   What a SAM is chasing.
  * @property {number} [hears]
  *
@@ -45,15 +45,15 @@ function spawn(w, o) {
 
 // ---------------------------------------------------------------- orders
 
-/** @param {World} w @param {Unit} u @param {Vec2[]} path @param {TorpedoMode} mode @param {SearchPattern} pattern */
-export function fireTorpedo(w, u, path, mode, pattern) {
+/** @param {World} w @param {Unit} u @param {Vec2[]} path @param {TorpedoMode} mode @param {SearchPattern} pattern @param {string | null} [contact] */
+export function fireTorpedo(w, u, path, mode, pattern, contact = null) {
   const tube = u.tubes.findIndex((t) => t >= 1);
   if (tube < 0 || u.torpedoes <= 0) { w.log(u.side, u.torpedoes > 0 ? `${u.name}: tubes are reloading` : `${u.name}: no torpedoes left`, 'warn', u); return false; }
   u.tubes[tube] = 0; u.torpedoes--;
   const h = headingTo(u, path[0]);
   spawn(w, {
     side: u.side, kind: 'torpedo', x: u.x + Math.cos(h) * u.spec.length * 0.3, z: u.z + Math.sin(h) * u.spec.length * 0.3,
-    y: -Math.max(6, u.depth), h, left: TORPEDO.range, from: u, mode, pattern, path: path.map((p) => ({ x: p.x, z: p.z })), runDepth: Math.max(8, u.depth), fooled: [],
+    y: -Math.max(6, u.depth), h, left: TORPEDO.range, from: u, mode, pattern, path: path.map((p) => ({ x: p.x, z: p.z })), runDepth: Math.max(8, u.depth), fooled: [], contact,
   });
   w.show({ type: 'launch', kind: 'torpedo', x: u.x, z: u.z, h, depth: u.depth }, u.side);
   return true;
@@ -274,12 +274,6 @@ function defend(w, u) {
     u.cd.decoy = DECOY.cooldown;
     for (const k of [-1, 1]) spawn(w, { side: u.side, kind: 'decoy', x: u.x - Math.cos(u.h + k * 0.5) * s.length * 0.7, z: u.z - Math.sin(u.h + k * 0.5) * s.length * 0.7, y: -Math.max(5, u.depth), h: 0, left: DECOY.life });
     w.show({ type: 'decoy', x: u.x, z: u.z, depth: u.depth }, u.side); w.log(u.side, `${u.name}: decoys out`, 'info', u);
-  }
-  if (u.posture === 'free' && !s.sub) for (const c of w.contacts[u.side].values()) {
-    if (!c.live || c.domain !== 'surface' || c.err > 200) continue;
-    const d = dist(u, c);
-    if (s.gun && !u.gun && d < s.gun) fireGun(w, u, c, c.id);
-    else if (d < s.missileRange && u.missiles > 2 && u.cd.missile <= -18) fireMissile(w, u, c, c.id);
   }
 }
 

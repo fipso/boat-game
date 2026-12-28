@@ -26,6 +26,7 @@ export function bindInput(el, game, ui) {
       if (game.fish !== null) { game.session.order({ type: 'steer', weapon: game.fish, x: c?.x ?? ground.x, z: c?.z ?? ground.z }); return; }
       if (c) { game.attack(c); return; }
       if (!game.selected.length) return;
+      const mate = game.unitAt(x, y); if (mate && !game.selected.includes(mate.id)) { game.followTo(mate); return; }
       drag = { kind: 'move', x, y, ground, moved: false }; game.moving = { to: ground, h: null, queue: e.shiftKey }; game.plan(); return;
     }
     if (e.button !== 0) return;
@@ -74,15 +75,16 @@ export function bindInput(el, game, ui) {
 
   addEventListener('keydown', (e) => {
     if (game.menu || e.ctrlKey || e.metaKey || e.altKey) return;
-    keys.add(e.code); const k = e.key.toLowerCase(), n = Number(k);
+    keys.add(e.code); if (e.repeat && 'asdg'.includes(e.key.toLowerCase())) return; const k = e.key.toLowerCase(), n = Number(k);
     if (n >= 1 && n <= 3) { const u = game.units[n - 1]; if (u) { if (game.selected.length === 1 && game.selected[0] === u.id && !e.shiftKey) view.lookAt(u.x, u.z, Math.min(view.goal.H, 1200)); game.select([u.id], e.shiftKey); } }
     else if (k === '4') game.select(game.units.map((u) => u.id));
     else if (k === 'q') { if (game.arm === 'torpedo') game.cycleMode(); else game.toggleArm('torpedo'); }
     else if (k === 'w') game.toggleArm('missile'); else if (k === 'e') game.toggleArm('gun'); else if (k === 'r') game.toggleArm('buoy');
     else if (k === 'f') { const u = game.lead; if (u) game.session.order({ type: 'ping', unit: u.id }); }
     else if (k === 't') game.cyclePattern();
-    else if (k === 'x') for (const u of game.picked) game.session.order({ type: 'stop', unit: u.id });
-    else if (k === '+' || k === '=' || k === '-') for (const u of game.picked) game.session.order({ type: 'speed', unit: u.id, level: clamp(u.level + (k === '-' ? -1 : 1), 0, SPEED_LEVELS.length - 1) });
+    else if (k === 'a') game.delegate('attack'); else if (k === 's') game.delegate('sonar'); else if (k === 'd') game.delegate('dodge'); else if (k === 'g') game.delegate('follow');
+    else if (k === 'x') for (const u of game.helms) game.session.order({ type: 'stop', unit: u.id });
+    else if (k === '+' || k === '=' || k === '-') for (const u of game.helms) game.session.order({ type: 'speed', unit: u.id, level: clamp(u.level + (k === '-' ? -1 : 1), 0, SPEED_LEVELS.length - 1) });
     else if (k === 'c') { const u = game.lead; if (u) view.lookAt(u.x, u.z); }
     else if (k === ' ') { e.preventDefault(); ui.pause(); } else if (k === 'h') ui.help();
     else if (k === 'escape') { if (game.arm) game.disarm(); else { game.moving = null; drag = null; game.plans = []; } }

@@ -3,9 +3,10 @@ import { createNav, planCourse } from '../shared/course.js';
 import { angleDiff, approach, clamp, dist, headingTo, rng } from '../shared/math.js';
 import { createTerrain } from '../shared/terrain.js';
 import { stepAi } from './ai.js';
+import { assign, stationSpeed, stepCrew, takeHelm } from './crew.js';
 import { sensePing, stepSensors } from './sensors.js';
 import { dropBuoy, fireGun, fireMissile, fireTorpedo, steerTorpedo, stepWeapons, wakeTorpedo } from './weapons.js';
-/** @import { Command, GameEvent, Posture, Side, UnitClass, UnitSpec, Vec2 } from '../shared/types.js' */
+/** @import { Command, GameEvent, Posture, Side, Station, UnitClass, UnitSpec, Vec2 } from '../shared/types.js' */
 /** @import { Nav } from '../shared/course.js' */
 /** @import { Terrain } from '../shared/terrain.js' */
 /** @import { Contact } from './sensors.js' */
@@ -38,7 +39,13 @@ import { dropBuoy, fireGun, fireMissile, fireTorpedo, steerTorpedo, stepWeapons,
  * @property {number} pathV              Bumped when the course changes, so snapshots can skip it.
  * @property {{ x: number, z: number, contact: string | null, spread: number } | null} gun
  * @property {number} astern             Seconds left of backing off a shoal.
- * @property {Record<'gun' | 'missile' | 'sam' | 'ciws' | 'ping' | 'decoy' | 'buoy', number>} cd
+ * @property {Record<'gun' | 'missile' | 'sam' | 'ciws' | 'ping' | 'decoy' | 'buoy' | Station, number>} cd
+ * @property {Record<Station, number>} crew  Level of each crew station.
+ * @property {Record<Exclude<Station, 'follow'>, boolean>} duty  Stations told to work on their own.
+ * @property {number | null} leader     Vessel it follows.
+ * @property {Vec2 | null} slot         Where following last sent it.
+ * @property {number} alert      Until this time the sonar crew may ping.
+ * @property {import('./crew.js').Dodge | null} dodge  Set while the crew steers clear of a torpedo.
  * @property {import('./ai.js').Brain | null} ai
  */
 
@@ -75,7 +82,8 @@ export class World {
         id: this.nextId++, side, cls: s.cls, spec, name: s.name, x: s.x, z: s.z, h: s.h, v: 0,
         depth: s.depth ?? 0, depthOrder: s.depth ?? 0, hp: spec.hp, level: 2, radar: spec.radar > 0 && side === 'blue', posture: 'defend',
         tubes: Array(spec.tubes).fill(1), torpedoes: spec.torpedoes, missiles: spec.missiles, sams: spec.sams, buoys: spec.buoys,
-        path: [], pathV: 0, gun: null, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ciws: 0, ping: 0, decoy: 0, buoy: 0 },
+        path: [], pathV: 0, gun: null, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ciws: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0 },
+        crew: { ...spec.crew, ...s.crew }, duty: { attack: false, sonar: false, dodge: (s.crew?.dodge ?? spec.crew.dodge) > 0 }, leader: null, slot: null, dodge: null, alert: -1,
         ai: s.patrol ? { patrol: s.patrol, leg: 0, next: 0, evade: 0, strike: 20 } : { patrol: [], leg: 0, next: 0, evade: 0, strike: 20 },
       });
     }
@@ -104,7 +112,7 @@ export class World {
     for (const u of this.units) this.sail(u, dt);
     for (let i = 0; i < this.units.length; i++) for (let j = i + 1; j < this.units.length; j++) this.nudge(this.units[i], this.units[j]);
     stepSensors(this, dt);
-    for (const side of /** @type {Side[]} */ (['blue', 'red'])) if (this.auto[side]) stepAi(this, side);
+    for (const side of /** @type {Side[]} */ (['blue', 'red'])) if (this.auto[side]) stepAi(this, side); else stepCrew(this, side);
     stepWeapons(this, dt);
   }
 
@@ -115,12 +123,13 @@ export class World {
 
     const reach = Math.max(20, u.v * 0.8);
     while (u.path.length > 1 && (dist(u, u.path[0]) < reach || dist(u, u.path[1]) < dist(u, u.path[0]))) u.path.shift();
+    const lead = u.dodge || u.leader === null ? undefined : this.unit(u.leader);
     let want = 0;
     if (u.path.length) {
       const goal = u.path[0], left = u.path.length * 24;
       if (u.path.length === 1 && dist(u, goal) < 16) { u.path = []; u.pathV++; }
       else {
-        want = Math.min(top * SPEED_LEVELS[u.level].f, Math.sqrt(2 * s.accel * left) + 2);
+        want = Math.min(lead ? stationSpeed(u, lead, top) : top * SPEED_LEVELS[u.level].f, Math.sqrt(2 * s.accel * left) + 2);
         const turn = angleDiff(u.h, headingTo(u, goal));
         const rate = (Math.max(u.v, 5) / s.turnRadius) * 1.25;
         u.h += clamp(turn * 3, -rate, rate) * dt;
@@ -192,10 +201,10 @@ export class World {
     const u = this.units.find((o) => o.id === c.unit && o.side === side);
     if (!u) return;
     switch (c.type) {
-      case 'move': return this.sailTo(u, this.inside(c), num(c.h) ? c.h : null, !!c.queue);
-      case 'stop': u.path = []; u.pathV++; return;
-      case 'speed': if (SPEED_LEVELS[c.level]) u.level = c.level; return;
-      case 'depth': if (u.spec.sub && num(c.depth)) u.depthOrder = clamp(c.depth, DEPTH_STOPS[0].depth, u.spec.maxDepth); return;
+      case 'move': takeHelm(u); return this.sailTo(u, this.inside(c), num(c.h) ? c.h : null, !!c.queue);
+      case 'stop': takeHelm(u); u.path = []; u.pathV++; return;
+      case 'speed': if (SPEED_LEVELS[c.level]) { u.level = c.level; u.leader = null; if (u.dodge) u.dodge.level = c.level; } return;
+      case 'depth': if (u.spec.sub && num(c.depth)) { u.depthOrder = clamp(c.depth, DEPTH_STOPS[0].depth, u.spec.maxDepth); if (u.dodge) u.dodge.depth = u.depthOrder; } return;
       case 'torpedo':
         if (Array.isArray(c.path) && c.path.length && c.path.length <= 80 && c.path.every((p) => p && num(p.x) && num(p.z))
           && ['direct', 'search', 'wait'].includes(c.mode) && ['snake', 'circle', 'spiral'].includes(c.pattern)) fireTorpedo(this, u, c.path, c.mode, c.pattern);
@@ -204,11 +213,12 @@ export class World {
         if (u.spec.sub && u.depth > MISSILE_DEPTH) return this.log(side, `${u.name}: come up to ${MISSILE_DEPTH} m to launch missiles`, 'warn', u);
         return void fireMissile(this, u, c, c.contact ?? null);
       case 'gun': return void fireGun(this, u, c, c.contact ?? null);
-      case 'ceasefire': u.gun = null; return;
+      case 'ceasefire': u.gun = null; u.duty.attack = false; return;
       case 'buoy': return dropBuoy(this, u, c);
       case 'ping': if (u.cd.ping <= 0) { u.cd.ping = PING.cooldown; sensePing(this, u); } return;
       case 'radar': if (u.spec.radar) u.radar = !!c.on; return;
-      case 'posture': if (['hold', 'defend', 'free'].includes(c.posture)) u.posture = c.posture; return;
+      case 'posture': if (['hold', 'defend'].includes(c.posture)) u.posture = c.posture; return;
+      case 'crew': return assign(this, u, c.station, !!c.on, c.leader);
     }
   }
 

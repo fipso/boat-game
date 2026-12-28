@@ -1,4 +1,4 @@
-/** @import { UnitClass, UnitSpec } from './types.js' */
+/** @import { Station, UnitClass, UnitSpec } from './types.js' */
 
 /** Distances are compressed ten to one: 1 km on the display is 100 world metres. */
 export const DISPLAY_SCALE = 10;
@@ -31,22 +31,27 @@ export const UNITS = {
   destroyer: {
     label: 'Destroyer', role: 'Air defence', sub: false, length: 155, beam: 20, hp: 110, knots: 31, accel: 1.5, turnRadius: 210,
     noise: 1.1, sonar: 3000, radar: 7000, maxDepth: 0, tubes: 2, torpedoes: 6, missiles: 16, missileRange: 9000, sams: 24, ciws: 420, gun: 2600, buoys: 4,
+    crew: { attack: 1, sonar: 1, dodge: 1, follow: 1 },
   },
   frigate: {
     label: 'Frigate', role: 'Submarine hunter', sub: false, length: 124, beam: 16, hp: 80, knots: 29, accel: 1.7, turnRadius: 170,
     noise: 0.9, sonar: 3600, radar: 6200, maxDepth: 0, tubes: 2, torpedoes: 8, missiles: 8, missileRange: 8000, sams: 16, ciws: 420, gun: 2300, buoys: 9,
+    crew: { attack: 1, sonar: 2, dodge: 1, follow: 1 },
   },
   attackSub: {
     label: 'Attack submarine', role: 'Ambush', sub: true, length: 112, beam: 11, hp: 60, knots: 28, accel: 1.1, turnRadius: 150,
     noise: 0.75, sonar: 4400, radar: 0, maxDepth: 320, tubes: 4, torpedoes: 18, missiles: 4, missileRange: 8000, sams: 0, ciws: 0, gun: 0, buoys: 0,
+    crew: { attack: 2, sonar: 0, dodge: 1, follow: 1 },
   },
   corvette: {
     label: 'Missile corvette', role: 'Fast attack', sub: false, length: 80, beam: 12, hp: 45, knots: 36, accel: 2.4, turnRadius: 120,
     noise: 1, sonar: 1900, radar: 5600, maxDepth: 0, tubes: 0, torpedoes: 0, missiles: 8, missileRange: 6500, sams: 4, ciws: 380, gun: 1900, buoys: 0,
+    crew: { attack: 1, sonar: 0, dodge: 1, follow: 1 },
   },
   dieselSub: {
     label: 'Diesel submarine', role: 'Quiet hunter', sub: true, length: 70, beam: 8, hp: 40, knots: 19, accel: 0.9, turnRadius: 110,
     noise: 0.5, sonar: 3600, radar: 0, maxDepth: 260, tubes: 4, torpedoes: 10, missiles: 0, missileRange: 0, sams: 0, ciws: 0, gun: 0, buoys: 0,
+    crew: { attack: 1, sonar: 0, dodge: 1, follow: 1 },
   },
 };
 
@@ -66,6 +71,37 @@ export const VISUAL_RANGE = 2200;
 export const FIX_ERROR = 45;
 /** Water a surface ship needs under it. */
 export const DRAFT = 12;
+/** Places in a formation, seen from the vessel in front: metres ahead and metres to its right. The first is the leader. */
+export const FORMATION = [[0, 0], [-190, 230], [-190, -230]];
+
+/**
+ * What a crew station can do at each level, weakest first. A vessel starts with the levels in its
+ * spec, level 0 means the station is not fitted, and a mission can hand out others (`Spawn.crew`).
+ *
+ * attack: `salvo` missiles per ship and `fish` torpedoes per submarine, then `rest` seconds of pause.
+ * Holds missiles until the contact is known to `err`, and torpedoes for ships until they are within
+ * `near`, because close shots are the ones that hit. Never touches the last `reserve` of the stock.
+ * sonar: throws buoys around submarines known worse than `err`, up to `count` per contact, `rest` seconds apart.
+ * Pings when a torpedo is coming, and for `ping` seconds after, because the ship is found by then anyway.
+ * dodge: turns away from torpedoes closer than `range`. It cuts hits per shot from 35% to 23, 14 and 9%.
+ * follow: keeps a place beside another vessel.
+ *
+ * @satisfies {Record<Station, object[]>}
+ */
+export const CREW = {
+  attack: [
+    { err: 130, salvo: 1, fish: 1, near: 2600, rest: 30, reserve: 0.5 },
+    { err: 200, salvo: 2, fish: 2, near: 2100, rest: 24, reserve: 0.35 },
+    { err: 280, salvo: 3, fish: 3, near: 1600, rest: 18, reserve: 0.15 },
+  ],
+  sonar: [
+    { err: 330, count: 1, rest: 40, ping: 0, reserve: 0.34 },
+    { err: 240, count: 2, rest: 20, ping: 40, reserve: 0.2 },
+    { err: 160, count: 3, rest: 8, ping: 90, reserve: 0 },
+  ],
+  dodge: [{ range: 1600 }, { range: 1800 }, { range: 2400 }],
+  follow: [{}],
+};
 
 /** @param {number} metres world metres @returns {string} distance as shown to the player */
 export function km(metres) {

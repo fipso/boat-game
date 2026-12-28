@@ -1,10 +1,10 @@
 import { clearWater } from './clear-water.js';
 import { skirmish } from './skirmish.js';
-/** @import { MapSpec, Side, UnitClass, Vec2 } from '../../shared/types.js' */
+/** @import { MapSpec, Side, Station, UnitClass, Vec2 } from '../../shared/types.js' */
 /** @import { World } from '../world.js' */
 
 /**
- * @typedef {{ cls: UnitClass, name: string, x: number, z: number, h: number, depth?: number, patrol?: Vec2[] }} Spawn
+ * @typedef {{ cls: UnitClass, name: string, x: number, z: number, h: number, depth?: number, patrol?: Vec2[], crew?: Partial<Record<Station, number>> }} Spawn
  *
  * @typedef {object} Goal
  * @property {string} text

@@ -1,4 +1,5 @@
-import { angleDiff, dist, headingTo } from '../shared/math.js';
+import { dist, headingTo } from '../shared/math.js';
+import { aimAhead, incoming } from './crew.js';
 import { sensePing } from './sensors.js';
 import { dropBuoy, fireGun, fireMissile, fireTorpedo } from './weapons.js';
 import { PING } from '../shared/config.js';
@@ -23,7 +24,7 @@ export function stepAi(w, side) {
 
 /** @param {World} w @param {Unit} u @param {Brain} b */
 function think(w, u, b) {
-  const fish = w.weapons.find((o) => o.kind === 'torpedo' && o.side !== u.side && o.state !== 'sleep' && dist(o, u) < 1500 && Math.abs(angleDiff(o.h, headingTo(o, u))) < 0.9);
+  const fish = incoming(w, u, 1500);
   if (fish) {
     if (w.time > b.evade) {
       const away = headingTo(fish, u) + (w.rand() < 0.5 ? 0.6 : -0.6);
@@ -55,7 +56,7 @@ function think(w, u, b) {
   if (u.spec.sub) {
     u.level = d < 2600 ? 1 : 2; u.depthOrder = d < 2600 ? 100 : 165;
     if (w.time > b.strike && d < 3600 && foe.err < 450) {
-      const T = (d / 74) * 0.8, aim = { x: foe.x + Math.cos(foe.h) * foe.v * T, z: foe.z + Math.sin(foe.h) * foe.v * T };
+      const aim = aimAhead(u, foe);
       if (fireTorpedo(w, u, [{ x: (u.x + aim.x) / 2, z: (u.z + aim.z) / 2 }, { x: u.x + (aim.x - u.x) * 0.85, z: u.z + (aim.z - u.z) * 0.85 }], 'search', 'snake')) {
         b.strike = w.time + 48 + w.rand() * 20;
         const off = headingTo(foe, u) + (w.rand() - 0.5) * 2; w.sailTo(u, w.inside({ x: u.x + Math.cos(off) * 1500, z: u.z + Math.sin(off) * 1500 }));
@@ -87,7 +88,7 @@ function huntSub(w, u, b) {
     if (best < PING.range * 0.9 && u.cd.ping <= 0) { u.cd.ping = PING.cooldown; sensePing(w, u); }
   }
   if (w.time > b.strike && sub.err < 220 && best < 3000) {
-    const T = (best / 74) * 0.7, aim = { x: sub.x + Math.cos(sub.h) * sub.v * T, z: sub.z + Math.sin(sub.h) * sub.v * T };
+    const aim = aimAhead(u, sub);
     if (fireTorpedo(w, u, [{ x: u.x + (aim.x - u.x) * 0.8, z: u.z + (aim.z - u.z) * 0.8 }], 'search', 'circle')) b.strike = w.time + 30;
   }
   u.level = best < 2200 ? 1 : 2;

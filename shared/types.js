@@ -12,7 +12,8 @@
  * @typedef {'destroyer' | 'frigate' | 'attackSub' | 'corvette' | 'dieselSub'} UnitClass
  * @typedef {'direct' | 'search' | 'wait'} TorpedoMode
  * @typedef {'snake' | 'circle' | 'spiral'} SearchPattern
- * @typedef {'hold' | 'defend' | 'free'} Posture
+ * @typedef {'hold' | 'defend'} Posture     Whether air defence and decoys work on their own.
+ * @typedef {'attack' | 'sonar' | 'dodge' | 'follow'} Station  A job the crew can take over.
  *
  * @typedef {object} UnitSpec
  * @property {string} label
@@ -36,6 +37,7 @@
  * @property {number} ciws
  * @property {number} gun         Gun range, 0 when it has none.
  * @property {number} buoys
+ * @property {Record<Station, number>} crew  Level of each crew station, 0 when it is not fitted.
  *
  * @typedef {object} UnitView     What a player sees of their own unit.
  * @property {number} id
@@ -59,6 +61,9 @@
  * @property {Vec2 | null} gunAt
  * @property {number} pingIn      Seconds until the next active ping.
  * @property {number} heard       0..1, how detectable the unit is right now.
+ * @property {Record<Station, { level: number, on: boolean }>} crew
+ * @property {number | null} leader  Vessel it follows.
+ * @property {boolean} dodging    The crew is steering clear of a torpedo.
  * @property {Vec2[]} [path]      Remaining course, sent only when it changes.
  *
  * @typedef {object} ContactView  What a side believes about an enemy.
@@ -137,7 +142,8 @@
  *   { type: 'buoy', unit: number, x: number, z: number } |
  *   { type: 'ping', unit: number } |
  *   { type: 'radar', unit: number, on: boolean } |
- *   { type: 'posture', unit: number, posture: Posture }
+ *   { type: 'posture', unit: number, posture: Posture } |
+ *   { type: 'crew', unit: number, station: Station, on: boolean, leader?: number }
  * )} Command
  *
  * @typedef {(

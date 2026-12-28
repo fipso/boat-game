@@ -52,7 +52,7 @@ export class Match {
   }
 
   /** The computer takes over an abandoned side. @param {Player} p */
-  leave(p) { this.players.delete(p); if (!this.solo) this.world.auto[p.side] = true; }
+  leave(p) { this.players.delete(p); if (!this.solo) { this.world.auto[p.side] = true; for (const u of this.world.of(p.side)) { u.leader = null; u.dodge = null; } } }
 
   /** @param {Player} p @param {ClientMessage} msg */
   receive(p, msg) {
@@ -115,6 +115,11 @@ function unitView(u) {
     id: u.id, cls: u.cls, name: u.name, x: u.x, z: u.z, h: u.h, v: u.v, depth: u.depth, depthOrder: u.depthOrder, hp: Math.max(0, u.hp / u.spec.hp),
     level: u.level, radar: u.radar, posture: u.posture, tubes: u.tubes, torpedoes: u.torpedoes, missiles: u.missiles, sams: u.sams, buoys: u.buoys,
     gunAt: u.gun ? { x: u.gun.x, z: u.gun.z } : null, pingIn: Math.max(0, u.cd.ping), heard: clamp(loudness(u) / 1.2, 0, 1),
+    leader: u.leader, dodging: u.dodge !== null,
+    crew: {
+      attack: { level: u.crew.attack, on: u.duty.attack }, sonar: { level: u.crew.sonar, on: u.duty.sonar },
+      dodge: { level: u.crew.dodge, on: u.duty.dodge }, follow: { level: u.crew.follow, on: u.leader !== null },
+    },
   };
 }
 
