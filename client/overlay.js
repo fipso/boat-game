@@ -1,5 +1,6 @@
 import { BUOY, DEPTH_STOPS, DISPLAY_SCALE, THERMAL_LAYER, TORPEDO, UNITS, km } from '../shared/config.js';
 import { bearing, clamp, dist, headingTo, smoothstep, TAU } from '../shared/math.js';
+import { RadarCache } from './radar.js';
 import { outline } from './view/models.js';
 /** @import { ContactView, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
 /** @import { Game } from './game.js' */
@@ -16,6 +17,7 @@ export class Overlay {
     this.outlines = {};
     /** Name labels already placed this frame. @type {{ x: number, y: number }[]} */
     this.labels = [];
+    this.sight = new RadarCache(game.terrain);
     this.hatch = this.makeHatch(WHITE); this.hatchRed = this.makeHatch(RED);
   }
   /** @param {string} color */
@@ -61,7 +63,7 @@ export class Overlay {
     const c = this.c, g = this.game; this.t += dt; c.setTransform(this.d ?? 1, 0, 0, this.d ?? 1, 0, 0); c.clearRect(0, 0, this.canvas.width, this.canvas.height); c.lineJoin = 'round';
     this.frame();
     if (g.menu) return;
-    this.pings(dt);
+    this.radar(); this.pings(dt);
     for (const w of g.session.weapons) this.weapon(w);
     for (const u of g.units) this.course(u);
     if (g.arm) this.aim(); else if (g.moving) this.plan();
@@ -90,6 +92,21 @@ export class Overlay {
       if (big && Math.abs(z) <= half && sy > 40 && sy < h - 40) this.text(show(z), w - FRAME - 12, sy + 4, { align: 'right', size: 11, alpha: 0.8 });
     }
     this.stroke(WHITE, 1, 0.7);
+  }
+
+  /** What the selected ship's radar sees, or what an enemy's would while the mouse is on it. The hatched sea is hidden behind islands. */
+  radar() {
+    const c = this.c, g = this.game, u = g.lead, k = g.mouse.over && !g.moving ? g.contactAt(g.mouse.x, g.mouse.y) : null, foe = k?.cls && g.isFixed(k) && UNITS[k.cls].radar ? k : null;
+    const from = foe ?? (u?.radar && !g.arm ? u : null), range = from?.cls ? UNITS[from.cls].radar : 0, show = smoothstep(4500, 6500, g.view.cam.H); if (!from || !show) return;
+    const { rims, shadows } = this.sight.get(String(from.id), from, range), color = foe ? RED : WHITE;
+    c.save(); c.globalAlpha = show;
+    for (const s of shadows) {
+      this.trace(s); c.closePath(); c.fillStyle = 'rgba(4,38,62,.24)'; c.fill();
+      c.save(); c.globalAlpha *= 0.32; c.fillStyle = foe ? this.hatchRed : this.hatch; c.fill(); c.restore(); this.stroke(color, 1, 0.3);
+    }
+    for (const r of rims) { this.trace(r); this.stroke(color, 1, foe ? 0.6 : 0.4); }
+    const s = this.at(from.x, 0, from.z - range); this.text(`${foe ? 'Its radar' : 'Radar'} ${km(range)} km`, s.x, s.y - 6, { align: 'center', size: 11, alpha: 0.7, color });
+    c.restore();
   }
 
   /** @param {number} dt */
@@ -146,7 +163,6 @@ export class Overlay {
       else if (hot && !on && g.selected.length && !spec.sub) this.text('Right click to follow', x, y, { align, size: 11, alpha: 0.85 });
     }
     if (u.gunAt) { this.ring(u.gunAt.x, u.gunAt.z, 45); this.stroke(RED, 1.25, 0.9, [4, 4]); }
-    if (u.id === g.lead?.id && !g.arm && g.view.cam.H > 6000 && u.radar) { this.ring(u.x, u.z, spec.radar); this.stroke(WHITE, 1, 0.28); const s = this.at(u.x, 0, u.z - spec.radar); this.text(`Radar ${km(spec.radar)} km`, s.x, s.y - 6, { align: 'center', size: 11, alpha: 0.6 }); }
   }
 
   /**
@@ -200,7 +216,7 @@ export class Overlay {
       this.text(title, s.x + 14, s.y - 1, { color, bold: true }); this.text(k.live ? `±${km(k.err)} km` : `Lost ${Math.round(k.age)} s ago`, s.x + 14, s.y + 13, { size: 11, alpha: 0.85, color });
     }
     c.restore();
-    const lead = g.lead; if (hot && lead) this.text(`${km(dist(lead, k))} km, bearing ${pad3(bearing(headingTo(lead, k)))}`, s.x + 14, s.y + 28, { size: 11 });
+    const lead = g.lead, fixed = g.isFixed(k) && k.cls; if (hot && lead) this.text(`${km(dist(lead, k))} km, bearing ${pad3(bearing(headingTo(lead, k)))}`, fixed ? s.x : s.x + 14, fixed ? this.at(k.x, -k.depth, k.z).y + Math.max(22, this.pxLength(fixed) * 0.16 + 16) + 24 : s.y + 28, { size: 11, align: fixed ? 'center' : 'left' });
   }
 
   /** @param {WeaponView} w */

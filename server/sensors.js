@@ -2,6 +2,7 @@ import { BUOY, FIX_ERROR, PERISCOPE, PING, THERMAL_LAYER, VISUAL_RANGE, KNOT } f
 import { bearing, clamp, dist, headingTo, TAU } from '../shared/math.js';
 import { enemyOf } from './world.js';
 /** @import { ContactView, Side, UnitClass, Vec2 } from '../shared/types.js' */
+/** @import { Weapon } from './weapons.js' */
 /** @import { Unit, World } from './world.js' */
 
 /**
@@ -27,6 +28,8 @@ import { enemyOf } from './world.js';
  */
 
 const EVERY = 0.5;
+/** How far off a weapon is noticed: a torpedo by its sound, a missile by radar or by eye. */
+const NOTICE = { torpedo: 2500, radar: 4200, eyes: 1500 };
 
 /** How loud a unit is right now. @param {Unit} u */
 export function loudness(u) {
@@ -37,6 +40,16 @@ export function loudness(u) {
 
 /** @param {number} a @param {number} b */
 const layer = (a, b) => (a < THERMAL_LAYER !== b < THERMAL_LAYER ? 0.38 : 1);
+
+/** Whether a vessel notices an enemy weapon. @param {World} w @param {Unit} u @param {Weapon} o */
+export function notices(w, u, o) {
+  return o.kind === 'torpedo' ? dist(u, o) < NOTICE.torpedo && !w.terrain.muffled(u, o) : dist(u, o) < (u.radar ? NOTICE.radar : NOTICE.eyes) && !w.terrain.blocked(u, o, o.y);
+}
+
+/** Firing gives a vessel away, unless land hides it from every enemy. @param {World} w @param {Unit} u @param {number} err */
+export function flash(w, u, err) {
+  if (w.units.some((e) => e.side !== u.side && !w.terrain.blocked(e, u))) reveal(w, enemyOf(u.side), u, err);
+}
 
 /** @param {World} w @param {number} dt */
 export function stepSensors(w, dt) {
@@ -76,7 +89,7 @@ function sense(w, side, e) {
     }
     const self = 1 - 0.65 * (u.v / (u.spec.knots * KNOT)) ** 1.5;
     const range = u.spec.sonar * noise * self * layer(u.depth, e.depth);
-    if (d < range) {
+    if (d < range && !w.terrain.muffled(u, e)) {
       ears++; const q = clamp(d / range, 0.15, 1), mine = Math.max(70, d * 0.32 * q);
       if (mine < err) { err = mine; ratio = 0.4; axis = headingTo(u, e); by ??= { kind: 'ship', name: u.name, from: u }; }
     }
@@ -87,7 +100,7 @@ function sense(w, side, e) {
     if (b.side !== side) continue;
     k++;
     const d = dist(b, e), range = BUOY.sonar * noise * layer(60, e.depth) * 1.25;
-    if (d < range) {
+    if (d < range && !w.terrain.muffled(b, e)) {
       ears++; b.hears = Math.max(b.hears ?? 0, 1 - d / range); buoyBearing = headingTo(b, e);
       const mine = Math.max(60, d * 0.36);
       if (mine < err) { err = mine; ratio = 0.45; axis = buoyBearing; }
@@ -95,7 +108,7 @@ function sense(w, side, e) {
     }
   }
   // Electronic listening: a radar can be heard far beyond the range it sees.
-  if (e.radar && err > 700) for (const u of w.units) if (u.side === side && u.depth <= PERISCOPE + 3 && dist(u, e) < 11000) {
+  if (e.radar && err > 700) for (const u of w.units) if (u.side === side && u.depth <= PERISCOPE + 3 && dist(u, e) < 11000 && !w.terrain.blocked(u, e)) {
     const d = dist(u, e), mine = Math.max(500, d * 0.12); if (mine < err) { err = mine; ratio = 0.35; axis = headingTo(u, e); by ??= { kind: 'ship', name: u.name, from: u }; }
   }
   if (!sees && ears === 2) { err *= 0.45; ratio = 0.7; }
@@ -139,11 +152,11 @@ export function sensePing(w, u) {
   let found = 0;
   for (const e of w.units) {
     if (e.side === u.side) continue;
-    const d = dist(u, e);
+    const d = dist(u, e); if (d >= PING.range * 2 || w.terrain.muffled(u, e)) continue;
     if (d < PING.range * (layer(u.depth, e.depth) < 1 ? 0.55 : 1)) {
       const c = reveal(w, u.side, e, 40); c.domain = e.spec.sub ? 'sub' : 'surface'; if (d < PING.range * 0.6) c.cls = e.cls; found++;
     }
-    if (d < PING.range * 2) reveal(w, enemyOf(u.side), u, 60);
+    reveal(w, enemyOf(u.side), u, 60);
   }
   w.log(u.side, found ? `${u.name}: ${found} echo${found > 1 ? 'es' : ''}` : `${u.name}: no echo`, found ? 'good' : 'info', u);
 }

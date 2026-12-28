@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { UNITS } from '../../shared/config.js';
 import { NOISE } from './glsl.js';
+import { noiseMap } from './noise.js';
 /** @import { UnitClass } from '../../shared/types.js' */
 
 const N = 72, STEP = 11;
@@ -40,7 +41,7 @@ export class Wake {
     this.pos = new THREE.BufferAttribute(new Float32Array(N * 6), 3); this.data = new THREE.BufferAttribute(new Float32Array(N * 8), 4); this.born = new THREE.BufferAttribute(new Float32Array(N * 4), 2);
     g.setAttribute('position', this.pos); g.setAttribute('aData', this.data); g.setAttribute('aBorn', this.born);
     g.setIndex(Array.from({ length: N - 1 }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2]).flat());
-    this.uniforms = { uT: { value: 0 }, uBeam: { value: this.beam }, uLen: { value: this.length }, uThin: { value: thin ? 1 : 0 }, uFade: { value: 1 } };
+    this.uniforms = { tNoise: noiseMap, uT: { value: 0 }, uBeam: { value: this.beam }, uLen: { value: this.length }, uThin: { value: thin ? 1 : 0 }, uFade: { value: 1 } };
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 2;
   }

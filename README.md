@@ -30,7 +30,10 @@ npm test           # simulation and server tests
 ## Layout
 
 - `server/` runs the match. `world.js` holds the state and checks every order, `sensors.js` decides what each side may know, `weapons.js` and `ai.js` do the rest. `crew.js` is the player's own crews: attack, sonar, dodge and follow, each switched on per vessel. The campaign runs it in a web worker (`worker.js`), online runs the same code in Node (`index.js`).
+- Islands are cover. Land higher than a ship's masts blocks radar, eyesight and the detection of enemy radar and missiles; any dry land blocks sonar, pings and torpedo hearing. The rule is `blocked` and `muffled` in `shared/terrain.js`, and `client/radar.js` draws the hidden sea on the radar ring.
 - `client/` draws snapshots and sends orders. It never decides an outcome.
+- `client/view/` is the 3D picture. `islands.js` cuts land and plants into tiles so only what the camera sees is drawn; `foliage.js` has the plant and rock shapes in three levels of detail, `drift.js` the leaves in the air. `WIND` in `glsl.js` is the breeze they all share.
+- `client/meter.js` lowers the resolution when the graphics card can't keep up. Press F3 in the game, or open it with `?perf`, to see frame times and which card the browser uses.
 - `client/view/ships.js` builds the vessels in code from the pieces in `parts.js`. Launch cells, tubes and buoys are counted from the unit specs, so what you see on deck is what the ship carries. Weapons are nearly white with amber lines around them; keep that rule when adding parts, it is what makes them easy to spot.
 - `client/audio/` makes all sound in the browser, there are no audio files. `bank.js` has one recipe per sound, `score.js` is the music as data, `music.js` plays it and `sound.js` listens to the game.
 - `shared/` is what both sides must agree on: unit specs, terrain from a seed, courses, message types.

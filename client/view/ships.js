@@ -14,8 +14,6 @@ import { AMBER, ARMS, BLACK, block, closeIn, DARK, dome, fin, FIN, GLASS, gun, H
  * @typedef {{ body: THREE.BufferGeometry, small: THREE.BufferGeometry | null, mounts: Mount[], from: { missile?: P3, sam?: P3, buoy?: P3 }, sub: boolean, sits: number }} Model
  */
 
-/** Close-in turrets: metres ahead, metres to the right, height. @type {Partial<Record<UnitClass, P3[]>>} */
-const TURRETS = { destroyer: [[24, 0, 9.4], [-38.5, 0, 6.4]], frigate: [[-21, 0, 12.4]], corvette: [[-28, 0, 4.6]] };
 const STEEL = 0x8e9ca0;
 
 /** @param {Kit} k @param {number} x @param {number} s @returns {Mount} */
@@ -23,7 +21,7 @@ function gunAt(k, x, s) { k.ring(x, 0, 4.9 * s, 0.3); return { kind: 'gun', geo:
 /** Those at the side point outwards, those behind the bridge point aft. @param {Kit} k @param {UnitClass} cls @returns {Mount[]} */
 function turrets(k, cls) {
   const geo = closeIn();
-  return (TURRETS[cls] ?? []).map(([x, z, y]) => { k.ring(x, z, 2.2, 0.22, AMBER, y); return { kind: 'turret', geo, at: [x, y, z], rest: z ? (Math.sign(z) * Math.PI) / 2 : x < -10 ? Math.PI : 0, reach: 3.7, lift: 2.1 }; });
+  return UNITS[cls].turrets.map(([x, z, y]) => { k.ring(x, z, 2.2, 0.22, AMBER, y); return { kind: 'turret', geo, at: [x, y, z], rest: z ? (Math.sign(z) * Math.PI) / 2 : x < -10 ? Math.PI : 0, reach: 3.7, lift: 2.1 }; });
 }
 /** @param {P3} at @param {number} w @returns {Mount} */
 const radar = (at, w) => ({ kind: 'radar', geo: scanner(w), at, rest: 0, reach: 0, lift: 0 });

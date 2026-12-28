@@ -30,27 +30,27 @@ export const DEPTH_STOPS = [
 export const UNITS = {
   destroyer: {
     label: 'Destroyer', role: 'Air defence', sub: false, length: 155, beam: 20, hp: 110, knots: 31, accel: 1.5, turnRadius: 210,
-    noise: 1.1, sonar: 3000, radar: 7000, maxDepth: 0, tubes: 2, torpedoes: 6, missiles: 16, missileRange: 9000, sams: 24, ciws: 420, gun: 2600, buoys: 4,
+    noise: 1.1, sonar: 3000, radar: 7000, maxDepth: 0, tubes: 2, torpedoes: 6, missiles: 16, missileRange: 9000, sams: 8, turrets: [[24, 0, 9.4], [-1, -6, 13.4], [-1, 6, 13.4], [-38.5, 0, 6.4]], gun: 2600, buoys: 4,
     crew: { attack: 1, sonar: 1, dodge: 1, follow: 1 },
   },
   frigate: {
     label: 'Frigate', role: 'Submarine hunter', sub: false, length: 124, beam: 16, hp: 80, knots: 29, accel: 1.7, turnRadius: 170,
-    noise: 0.9, sonar: 3600, radar: 6200, maxDepth: 0, tubes: 2, torpedoes: 8, missiles: 8, missileRange: 8000, sams: 16, ciws: 420, gun: 2300, buoys: 9,
+    noise: 0.9, sonar: 3600, radar: 6200, maxDepth: 0, tubes: 2, torpedoes: 8, missiles: 8, missileRange: 8000, sams: 4, turrets: [[-9, -4.6, 13], [-9, 4.6, 13], [-21, 0, 12.4]], gun: 2300, buoys: 9,
     crew: { attack: 1, sonar: 2, dodge: 1, follow: 1 },
   },
   attackSub: {
     label: 'Attack submarine', role: 'Ambush', sub: true, length: 112, beam: 11, hp: 60, knots: 28, accel: 1.1, turnRadius: 150,
-    noise: 0.75, sonar: 4400, radar: 0, maxDepth: 320, tubes: 4, torpedoes: 18, missiles: 4, missileRange: 8000, sams: 0, ciws: 0, gun: 0, buoys: 0,
+    noise: 0.75, sonar: 4400, radar: 0, maxDepth: 320, tubes: 4, torpedoes: 18, missiles: 4, missileRange: 8000, sams: 0, turrets: [], gun: 0, buoys: 0,
     crew: { attack: 2, sonar: 0, dodge: 1, follow: 1 },
   },
   corvette: {
     label: 'Missile corvette', role: 'Fast attack', sub: false, length: 80, beam: 12, hp: 45, knots: 36, accel: 2.4, turnRadius: 120,
-    noise: 1, sonar: 1900, radar: 5600, maxDepth: 0, tubes: 0, torpedoes: 0, missiles: 8, missileRange: 6500, sams: 4, ciws: 380, gun: 1900, buoys: 0,
+    noise: 1, sonar: 1900, radar: 5600, maxDepth: 0, tubes: 0, torpedoes: 0, missiles: 8, missileRange: 6500, sams: 2, turrets: [[0.4, 0, 9.6], [-28, 0, 4.6]], gun: 1900, buoys: 0,
     crew: { attack: 1, sonar: 0, dodge: 1, follow: 1 },
   },
   dieselSub: {
     label: 'Diesel submarine', role: 'Quiet hunter', sub: true, length: 70, beam: 8, hp: 40, knots: 19, accel: 0.9, turnRadius: 110,
-    noise: 0.5, sonar: 3600, radar: 0, maxDepth: 260, tubes: 4, torpedoes: 10, missiles: 0, missileRange: 0, sams: 0, ciws: 0, gun: 0, buoys: 0,
+    noise: 0.5, sonar: 3600, radar: 0, maxDepth: 260, tubes: 4, torpedoes: 10, missiles: 0, missileRange: 0, sams: 0, turrets: [], gun: 0, buoys: 0,
     crew: { attack: 1, sonar: 0, dodge: 1, follow: 1 },
   },
 };
@@ -61,7 +61,8 @@ export const TORPEDO = {
 };
 export const MISSILE = { speed: 300, turn: 0.9, seeker: 900, cone: 0.7, damage: 38, cooldown: 1.4 };
 export const SAM = { speed: 470, range: 3400, cooldown: 1.7, kill: 0.7 };
-export const CIWS = { interval: 0.25, kill: 0.15 };
+/** Close-in turrets. Each one fires a burst every `interval` seconds and needs `swing` seconds to turn to the next missile. */
+export const TURRET = { range: 420, interval: 0.25, kill: 0.15, swing: 0.4 };
 export const GUN = { cooldown: 2.1, shell: 430, spread: 130, tighten: 0.78, minSpread: 15, damage: 6 };
 export const BUOY = { range: 2600, sonar: 2100, life: 300, flight: 260 };
 export const PING = { range: 3400, cooldown: 14 };

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { NOISE } from './glsl.js';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { BED, BED_SIZE as RES, CLOUDS, NOISE } from './glsl.js';
+import { noiseMap } from './noise.js';
 /** @import { Terrain } from '../../shared/terrain.js' */
-
-const RES = 2048;
 
 /** Seabed heights as a texture, sampled from the same function the server uses. @param {Terrain} terrain */
 export function bakeHeights(terrain) {
@@ -21,27 +21,16 @@ export function bakeHeights(terrain) {
 export function createWater(heights, size) {
   const uniforms = {
     uT: { value: 0 }, uH: { value: 600 }, uPx: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) }, uSize: { value: size },
-    tHeight: { value: heights }, tUnder: { value: /** @type {THREE.Texture | null} */ (null) },
+    tHeight: { value: heights }, tNoise: noiseMap, tCaustic: { value: /** @type {THREE.Texture | null} */ (null) }, tUnder: { value: /** @type {THREE.Texture | null} */ (null) },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: /* glsl */ `varying vec2 vP; void main(){ vec4 w=modelMatrix*vec4(position,1.); vP=w.xz; gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: /* glsl */ `
       precision highp float; precision highp int;
-      varying vec2 vP; uniform float uT,uH,uPx,uSize; uniform vec2 uRes; uniform sampler2D tHeight,tUnder;
-      ${NOISE}
-      float bed(vec2 p){ // smooth cubic lookup, the texture is coarser than the screen up close
-        vec2 s=(p/uSize+.5)*${RES}.-.5, i=floor(s), f=s-i;
-        vec2 w0=(1.-f)*(1.-f)*(1.-f)/6., w1=(4.-6.*f*f+3.*f*f*f)/6., w2=(1.+3.*f+3.*f*f-3.*f*f*f)/6., w3=f*f*f/6.;
-        vec2 g0=w0+w1, g1=w2+w3, a=(i-.5+w1/g0)/${RES}., b=(i+1.5+w3/g1)/${RES}.;
-        float past=max(max(abs(p.x),abs(p.y))-uSize*.5,0.)*2.; // the sea bed falls away beyond the map
-        return -past+g0.y*(g0.x*texture2D(tHeight,vec2(a.x,a.y)).r+g1.x*texture2D(tHeight,vec2(b.x,a.y)).r)+g1.y*(g0.x*texture2D(tHeight,vec2(a.x,b.y)).r+g1.x*texture2D(tHeight,vec2(b.x,b.y)).r);
-      }
-      float caustic(vec2 p){
-        p=mod(p,6.28318)-250.; vec2 i=p; float c=1.; const float I=.005;
-        for(int n=0;n<4;n++){ float t=uT*.55*(1.-3.5/float(n+1)); i=p+vec2(cos(t-i.x)+sin(t+i.y),sin(t-i.y)+cos(t+i.x)); c+=1./length(vec2(p.x/(sin(i.x+t)/I),p.y/(cos(i.y+t)/I))); }
-        c=1.17-pow(c/4.,1.4); return pow(abs(c),8.);
-      }
+      varying vec2 vP; uniform float uT,uH,uPx; uniform vec2 uRes; uniform sampler2D tUnder,tCaustic;
+      ${NOISE} ${BED} ${CLOUDS}
+      float caustic(vec2 p){ return texture2D(tCaustic,p/6.28318).r; }
       void main(){
         vec2 p=vP, scr=gl_FragCoord.xy/uRes;
         float px=uPx, lh=log2(uH)/3.3219281, chart=smoothstep(3.75,4.15,lh), near=1.-smoothstep(3.0,3.6,lh);
@@ -57,7 +46,7 @@ export function createWater(heights, size) {
 
         // Light through clear water: red dies first, then green, which is all it takes to get turquoise.
         vec2 pr=p+sl*near*3.4;
-        float h=bed(pr)+(nd(pr/26.).x-.5)*1.6*near, D=max(-h,0.);
+        float hb=bed(pr), h=hb+(nd(pr/26.).x-.5)*1.6*near, D=max(-h,0.);
         vec3 sand=mix(vec3(.93,.87,.71),vec3(.99,.95,.83),nd(p/9.).x);
         float reef=smoothstep(.50,.66,nd(pr/46.+9.).x*.6+nd(pr/13.).x*.4)*smoothstep(2.5,6.,D);
         vec3 floorCol=mix(sand,vec3(.27,.42,.36),reef*.72);
@@ -87,12 +76,14 @@ export function createWater(heights, size) {
 
         // Surf.
         float fn=nd(p/4.+uT*.1).x*.6+nd(p/1.6).x*.4;
-        float surf=smoothstep(2.6,0.,D)*smoothstep(.42,.6,fn+.28*sin(D*3.2+uT*1.1));
-        col=mix(col,vec3(.97,.995,1.),mix(smoothstep(1.6,0.,D)*.5,surf*.85,near));
+        // Measured in metres from the shore, so flat bays don't turn white: waves run in as broken lines and end as lace.
+        float off=99.; if(hb>-30.){ float b0=bed(p); off=max(-hb,0.)/max(length(vec2(bed(p+vec2(5.,0.)),bed(p+vec2(0.,5.)))-b0)/5.,.05); }
+        float wave=pow(.5+.5*sin(off*.42+uT*.9+nd(p/60.).x*9.),6.);
+        float surf=smoothstep(9.,0.,off)*smoothstep(.36,.62,fn+.22*smoothstep(5.,0.,off))+smoothstep(26.,6.,off)*wave*smoothstep(.46,.62,fn)*.7;
+        col=mix(col,vec3(.97,.995,1.),mix(smoothstep(12.,0.,off)*.5,min(surf,1.)*.85,near));
 
         // Cloud shadows at middle height.
-        float cl=smoothstep(.52,.72,nd(p/3600.+uT*.004).x*.6+nd(p/1200.+uT*.006).x*.3+nd(p/420.).x*.1);
-        col*=1.-.16*cl*smoothstep(2.9,3.5,lh)*(1.-chart);
+        col*=1.-.16*clouds(p,uT)*smoothstep(2.9,3.5,lh)*(1.-chart);
 
         // The same sea as a chart.
         if(chart>0.){
@@ -110,6 +101,26 @@ export function createWater(heights, size) {
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material);
-  mesh.frustumCulled = false;
+  mesh.frustumCulled = false; mesh.renderOrder = 0.5; // after land and hulls, so nothing is shaded twice
   return { mesh, uniforms };
+}
+
+/** The dancing light on shallow sand. It tiles, so one small picture per frame serves the whole sea. */
+export function createCaustics() {
+  const target = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
+  const material = new THREE.ShaderMaterial({
+    uniforms: { uT: { value: 0 } }, depthTest: false, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
+    fragmentShader: /* glsl */ `
+      precision highp float; varying vec2 vUv; uniform float uT;
+      void main(){
+        vec2 p=vUv*6.28318-250., i=p; float c=1.; const float I=.005;
+        for(int n=0;n<4;n++){ float t=uT*.55*(1.-3.5/float(n+1)); i=p+vec2(cos(t-i.x)+sin(t+i.y),sin(t-i.y)+cos(t+i.x)); c+=1./length(vec2(p.x/(sin(i.x+t)/I),p.y/(cos(i.y+t)/I))); }
+        c=1.17-pow(c/4.,1.4); gl_FragColor=vec4(min(pow(abs(c),8.),6.));
+      }`,
+  });
+  const quad = new FullScreenQuad(material);
+  /** @param {THREE.WebGLRenderer} renderer @param {number} time */
+  const render = (renderer, time) => { material.uniforms.uT.value = time; renderer.setRenderTarget(target); quad.render(renderer); renderer.setRenderTarget(null); };
+  return { texture: target.texture, render };
 }

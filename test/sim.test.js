@@ -4,8 +4,9 @@ import WebSocket from 'ws';
 import { start } from '../server/index.js';
 import { Match } from '../server/match.js';
 import { missions } from '../server/missions/index.js';
+import { fireMissile } from '../server/weapons.js';
 import { World } from '../server/world.js';
-import { DRAFT } from '../shared/config.js';
+import { DRAFT, UNITS } from '../shared/config.js';
 import { planCourse } from '../shared/course.js';
 import { dist, rng } from '../shared/math.js';
 import { arena, run } from './arena.js';
@@ -141,3 +142,21 @@ test('a broken request does not take the server down', async () => {
 
 /** @template T @param {() => T} f @returns {Promise<NonNullable<T>>} */
 async function until(f) { for (let i = 0; i < 100; i++) { const v = f(); if (v) return /** @type {NonNullable<T>} */ (v); await new Promise((r) => setTimeout(r, 50)); } throw new Error('timed out'); }
+
+test('missiles get through once there are more of them than the defence can handle', () => {
+  /** Share of a salvo that hits, over many tries. @param {number} n @param {number} sams @param {number} guns */
+  const through = (n, sams, guns) => {
+    let hits = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const w = arena([{ cls: 'destroyer', name: 'B', x: 0, z: 0, h: seed }], [{ cls: 'corvette', name: 'R', x: 4200, z: 0, h: 3 }], seed), b = w.of('blue')[0], r = w.of('red')[0];
+      b.sams = sams; b.turrets.length = guns; w.damage = () => { hits++; };
+      for (let i = 0; i < n; i++) { r.cd.missile = 0; r.missiles = 8; fireMissile(w, r, b, null); run(w, 0.4); }
+      run(w, 25);
+    }
+    return hits / 40 / n;
+  };
+  const { sams, turrets } = UNITS.destroyer;
+  assert.ok(through(2, sams, turrets.length) < 0.1, 'two missiles should not get through'); assert.ok(through(1, 0, 0) > 0.95, 'nothing else stops a missile');
+  const one = through(4, 0, 1), all = through(4, 0, turrets.length); assert.ok(all < one * 0.6, `turrets share the work: ${one} with one, ${all} with all`);
+  const few = through(3, sams, turrets.length), many = through(16, sams, turrets.length); assert.ok(many > few + 0.05, `${few} of a few, ${many} of many`);
+});

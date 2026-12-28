@@ -15,10 +15,15 @@ import { clamp, noise, rng, smoothstep, TAU } from './math.js';
  * @property {number} size
  * @property {Island[]} islands
  * @property {(x: number, z: number) => number} height  Metres above sea level, negative is water.
- * @property {(a: Vec2, b: Vec2) => boolean} blocked    True when land hides b from a.
+ * @property {(a: Vec2, b: Vec2, top?: number) => boolean} blocked  Land hides b from a ship's masts at a. `top` is how high b reaches.
+ * @property {(a: Vec2, b: Vec2) => boolean} muffled    Land keeps the sound of b from a.
  */
 
 const CELL = 800;
+/** Height of a ship's masts. Lower land hides nothing. */
+export const MAST = 14;
+/** Metres between the points checked along a line of sight. */
+export const SIGHT_STEP = 90;
 
 /** @param {MapSpec} map @returns {Terrain} */
 export function createTerrain(map) {
@@ -76,12 +81,12 @@ export function createTerrain(map) {
     return d > 0 ? 95 * (1 - Math.exp(-d * 6.5)) : -Math.min((-d) ** 1.9 * 48000 * smoothstep(0, 0.09, -d) ** 0.6, 1800);
   }
 
-  /** @param {Vec2} a @param {Vec2} b */
-  function blocked(a, b) {
-    const L = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(L / 90);
-    for (let i = 1; i < n; i++) if (height(a.x + ((b.x - a.x) * i) / n, a.z + ((b.z - a.z) * i) / n) > 14) return true;
+  /** Whether land reaches above the straight line between two points. @param {Vec2} a @param {number} ya @param {Vec2} b @param {number} yb */
+  function crosses(a, ya, b, yb) {
+    const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / SIGHT_STEP);
+    for (let i = 1; i < n; i++) { const k = i / n; if (height(a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k) > ya + (yb - ya) * k) return true; }
     return false;
   }
 
-  return { size: map.size, islands, height, blocked };
+  return { size: map.size, islands, height, blocked: (a, b, top = MAST) => crosses(a, MAST, b, Math.max(MAST, top)), muffled: (a, b) => crosses(a, 0, b, 0) };
 }

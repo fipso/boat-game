@@ -34,7 +34,7 @@
  * @property {number} missiles
  * @property {number} missileRange
  * @property {number} sams
- * @property {number} ciws
+ * @property {number[][]} turrets  Where each close-in turret stands: metres ahead, metres to the right, height.
  * @property {number} gun         Gun range, 0 when it has none.
  * @property {number} buoys
  * @property {Record<Station, number>} crew  Level of each crew station, 0 when it is not fitted.
@@ -57,6 +57,7 @@
  * @property {number} torpedoes
  * @property {number} missiles
  * @property {number} sams
+ * @property {boolean[]} turrets Which close-in turrets are firing.
  * @property {number} buoys
  * @property {Vec2 | null} gunAt
  * @property {number} pingIn      Seconds until the next active ping.

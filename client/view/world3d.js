@@ -6,13 +6,13 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { FIX_ERROR, UNITS } from '../../shared/config.js';
 import { angleDiff, clamp, lerp, smoothstep } from '../../shared/math.js';
 import { FIRE, FOAM, Fx, GLOW, RING, SHADE, SMOKE } from './fx.js';
-import { NOISE, SUN } from './glsl.js';
+import { HASH, SUN } from './glsl.js';
 import { createIslands } from './islands.js';
 import { buoyGeometry, missileGeometry, torpedoGeometry } from './models.js';
 import { hullMaterial } from './plating.js';
 import { model } from './ships.js';
 import { Wake } from './wakes.js';
-import { bakeHeights, createWater } from './water.js';
+import { bakeHeights, createCaustics, createWater } from './water.js';
 /** @import { ContactView, GameEvent, UnitClass, UnitView, Vec2, WeaponView } from '../../shared/types.js' */
 /** @import { Terrain } from '../../shared/terrain.js' */
 /** @import { Model, Mount } from './ships.js' */
@@ -66,10 +66,12 @@ export class World3D {
     const sun = new THREE.DirectionalLight(0xfff4e2, 2.9); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.6;
     this.sun = sun; this.scene.add(sun, sun.target, new THREE.HemisphereLight(0xe3f4ff, 0x3f9fb8, 1.75));
 
-    this.water = createWater(bakeHeights(terrain), terrain.size); this.scene.add(this.water.mesh);
+    const heights = bakeHeights(terrain);
+    this.water = createWater(heights, terrain.size); this.scene.add(this.water.mesh);
+    this.caustics = createCaustics(); this.water.uniforms.tCaustic.value = this.caustics.texture;
     this.shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ color: 0x04283f, opacity: 0.42, depthWrite: false }));
     this.shadowPlane.receiveShadow = true; this.shadowPlane.position.y = 0.25; this.shadowPlane.renderOrder = 1; this.shadowPlane.frustumCulled = false; this.scene.add(this.shadowPlane);
-    this.islands = createIslands(terrain); this.scene.add(this.islands.group);
+    this.islands = createIslands(terrain, heights); this.scene.add(this.islands.group);
     this.fx = new Fx(); this.scene.add(this.fx.group);
 
     this.hullMaterial = hullMaterial();
@@ -78,7 +80,7 @@ export class World3D {
       fragmentShader: `varying vec3 vC,vW,vN; void main(){ float d=max(-vW.y,0.), l=.58+.8*max(dot(normalize(vN),normalize(vec3(${SUN.join(',')}))),0.); vec3 c=pow(vC,vec3(.4545))*l; c=mix(vec3(.012,.165,.29),c*vec3(.72,.95,1.),exp(-d/52.)); float a=exp(-d/200.); gl_FragColor=vec4(c*a,a); }`,
     });
     this.underTarget = new THREE.WebGLRenderTarget(4, 4, { samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-    this.water.uniforms.tUnder.value = this.underTarget.texture;
+    this.water.uniforms.tUnder.value = this.underTarget.texture; this.underEmpty = false;
 
     /** @type {Map<string, Vessel>} */
     this.vessels = new Map();
@@ -87,7 +89,7 @@ export class World3D {
     this.geo = { torpedo: torpedoGeometry(), missile: missileGeometry(), buoy: buoyGeometry() };
     /** @type {{ x: number, y: number, z: number, tx: number, ty: number, tz: number, t: number, T: number, arc: number, len: number, wide: number, color: THREE.Color }[]} */
     this.streaks = [];
-    this.streakMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), 200);
+    this.streakMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), 400);
     this.streakMesh.setColorAt(0, new THREE.Color(1, 1, 1)); this.streakMesh.frustumCulled = false; this.streakMesh.renderOrder = 7; this.scene.add(this.streakMesh);
 
     const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
@@ -98,7 +100,7 @@ export class World3D {
       uniforms: { tDiffuse: { value: null }, uT: { value: 0 }, uGrain: { value: 0.15 }, uCell: { value: 1 }, uAlarm: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
       fragmentShader: /* glsl */ `
-        precision highp float; precision highp int; varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uT,uGrain,uCell,uAlarm; uniform vec2 uRes; ${NOISE}
+        precision highp float; precision highp int; varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uT,uGrain,uCell,uAlarm; uniform vec2 uRes; ${HASH}
         void main(){
           vec3 c=texture2D(tDiffuse,vUv).rgb; c=c/(1.+max(max(c.r,max(c.g,c.b))-1.,0.)); // only highlights are compressed
           c=mix(c*12.92,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c));
@@ -117,7 +119,7 @@ export class World3D {
     this.width = w; this.height = h; this.dpr = dpr;
     this.renderer.setPixelRatio(dpr); this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
-    this.underTarget.setSize(Math.round(w * dpr), Math.round(h * dpr));
+    const u = dpr > 1.3 ? dpr / 2 : dpr; this.underTarget.setSize(Math.round(w * u), Math.round(h * u)); this.underEmpty = false; // seen through ripples, so half is plenty on dense screens
     this.bloom.setSize((w * dpr) / 2, (h * dpr) / 2);
     this.water.uniforms.uRes.value.set(w * dpr, h * dpr);
     this.camera.aspect = w / h; this.placeCamera();
@@ -268,10 +270,10 @@ export class World3D {
     for (const v of this.vessels.values()) { const d = Math.hypot(v.root.position.x - x, v.root.position.z - z); if (d < bd && !v.sinking) { bd = d; best = v; } }
     return best;
   }
-  /** Turns the mount nearest to the target towards it and says where its muzzle is. @param {Vessel | undefined} v @param {'gun' | 'turret'} kind @param {Vec2} from @param {Vec2} to @returns {{ x: number, y: number, z: number, a: number }} */
-  train(v, kind, from, to) {
+  /** Turns the mount nearest to the target towards it and says where its muzzle is. @param {Vessel | undefined} v @param {'gun' | 'turret'} kind @param {Vec2} from @param {Vec2} to @param {any} [near] @returns {{ x: number, y: number, z: number, a: number }} */
+  train(v, kind, from, to, near = to) {
     const h = v?.h ?? 0, c = Math.cos(h), s = Math.sin(h), at = v?.root.position ?? from;
-    const spots = (v?.mounts ?? []).filter((m) => m.on.kind === kind).map((m) => ({ m, x: at.x + c * m.on.at[0] - s * m.on.at[2], z: at.z + s * m.on.at[0] + c * m.on.at[2] })).sort((a, b) => Math.hypot(a.x - to.x, a.z - to.z) - Math.hypot(b.x - to.x, b.z - to.z)), best = spots[0];
+    const spots = (v?.mounts ?? []).filter((m) => m.on.kind === kind).map((m) => ({ m, x: at.x + c * m.on.at[0] - s * m.on.at[2], z: at.z + s * m.on.at[0] + c * m.on.at[2] })).sort((a, b) => Math.hypot(a.x - near.x, a.z - near.z) - Math.hypot(b.x - near.x, b.z - near.z)), best = spots[0];
     const a = Math.atan2(to.z - (best?.z ?? from.z), to.x - (best?.x ?? from.x)); if (!best) return { x: from.x, y: 12, z: from.z, a };
     best.m.aimTo = a; best.m.busy = kind === 'gun' ? 9 : 3; const { reach, lift, at: on } = best.m.on;
     return { x: best.x + Math.cos(a) * reach, y: on[1] + lift, z: best.z + Math.sin(a) * reach, a };
@@ -318,7 +320,7 @@ export class World3D {
     this.streaks = this.streaks.filter((s) => (s.t += dt) < s.T);
     let n = 0;
     for (const s of this.streaks) {
-      if (s.t < 0 || n >= 200) continue;
+      if (s.t < 0 || n >= 400) continue;
       const at = (/** @type {number} */ k, /** @type {THREE.Vector3} */ o) => o.set(lerp(s.x, s.tx, k), lerp(s.y, s.ty, k) + s.arc * 4 * k * (1 - k), lerp(s.z, s.tz, k));
       at(s.t / s.T, a); at(Math.min(1, s.t / s.T + 0.01), b); b.sub(a).normalize(); q.setFromUnitVectors(X, b);
       // Capped by its distance, because a shell arcs right past the lens when zoomed in.
@@ -352,8 +354,8 @@ export class World3D {
       if (!buoy) { fx.puff(FIRE, m.x, m.y, m.z, [c * 20, 0, s * 20], 0.16, 3, 7); for (let i = 0; i < 4; i++) fx.puff(SMOKE, m.x + c, m.y, m.z + s, [c * 40 + Math.random() * 9, 4, s * 40 + Math.random() * 9], 1.5, 2, 7, [0.86, 0.87, 0.88, 0.6]); }
       this.streaks.push({ x: m.x, y: m.y, z: m.z, tx: e.tx, ty: 0, tz: e.tz, t: 0, T: e.T, arc: Math.hypot(e.tx - e.x, e.tz - e.z) * 0.13, len: buoy ? 7 : 17, wide: buoy ? 2.6 : 1.5, color: buoy ? new THREE.Color(1, 0.96, 0.9) : new THREE.Color(1.9, 1.35, 0.7) });
       if (e.kind === 'buoy') setTimeout(() => fx.column(e.tx, e.tz, 0.35), e.T * 1000);
-    } else if (e.type === 'ciws') {
-      const d = Math.hypot(e.tx - e.x, e.tz - e.z), T = d / 900, m = this.train(this.vesselAt(e.x, e.z, e.unit), 'turret', { x: e.x, z: e.z }, { x: e.tx, z: e.tz });
+    } else if (e.type === 'turret') {
+      const d = Math.hypot(e.tx - e.x, e.tz - e.z), T = d / 900, m = this.train(this.vesselAt(e.x, e.z, e.unit), 'turret', { x: e.x, z: e.z }, { x: e.tx, z: e.tz }, e);
       for (let i = 0; i < 6; i++) { const s = () => (Math.random() - 0.5) * 16; this.streaks.push({ x: m.x, y: m.y, z: m.z, tx: e.tx + s(), ty: e.ty + s() * 0.4, tz: e.tz + s(), t: -i * 0.042, T, arc: 0, len: 15, wide: 0.7, color: new THREE.Color(2.4, 1.7, 0.75) }); }
       fx.puff(FIRE, m.x, m.y, m.z, [0, 0, 0], 0.12, 1.2, 2.6);
     } else if (e.type === 'decoy') { for (let i = 0; i < 14; i++) fx.mark(FOAM, e.x + (Math.random() - 0.5) * 70, e.z + (Math.random() - 0.5) * 70, 6, 2, 11, 0.9, Math.random()); }
@@ -375,16 +377,23 @@ export class World3D {
     this.water.mesh.position.set(x, 0, z); this.water.mesh.scale.set(wide, 1, H * 2.6); this.shadowPlane.position.set(x, 0.25, z); this.shadowPlane.scale.set(wide, 1, H * 2.6);
     u.uT.value = this.clock; u.uH.value = H; u.uPx.value = H / (this.height * this.dpr);
     const chart = smoothstep(3.75, 4.15, lh);
-    this.islands.uniforms.uChart.value = chart; this.islands.uniforms.uNear.value = 1 - smoothstep(3, 3.5, lh); for (const d of this.islands.detail) d.visible = H < 7500;
-    const close = H < 3400; this.sun.castShadow = close; this.shadowPlane.visible = close;
-    if (close) {
-      const e = H * lerp(1.2, 0.95, smoothstep(100, 500, H)), c = this.sun.shadow.camera; this.sun.target.position.set(x, 0, z); this.sun.position.set(x + SUN[0] * 1600, SUN[1] * 1600, z + SUN[2] * 1600);
-      if (Math.abs(c.right - e) > e * 0.02) { c.left = -e * 1.2; c.right = e * 1.2; c.top = e; c.bottom = -e; this.focusShadow(e); c.updateProjectionMatrix(); }
-    }
-    const r = this.renderer;
-    if (H < 14000) { r.setRenderTarget(this.underTarget); r.setClearColor(0, 0); r.clear(); r.render(this.under, this.camera); r.setRenderTarget(null); }
+    this.islands.update(H, u.uPx.value, this.clock, chart);
+    // Shadows fade out before they stop. The light keeps its flag, because dropping it would rebuild every shader mid-scroll.
+    const r = this.renderer, shade = 1 - smoothstep(2700, 3400, H); this.sun.shadow.intensity = shade; r.shadowMap.autoUpdate = shade > 0; this.shadowPlane.visible = shade > 0;
+    if (shade > 0) this.aimSun(x, z, H * lerp(1.2, 0.95, smoothstep(100, 500, H)));
+    if (H < 5000) this.caustics.render(r, this.clock);
+    const wet = H < 14000 && this.under.children.some((o) => o.visible);
+    if (wet || !this.underEmpty) { r.setRenderTarget(this.underTarget); r.setClearColor(0, 0); r.clear(); if (wet) r.render(this.under, this.camera); r.setRenderTarget(null); this.underEmpty = !wet; }
     const f = this.film.uniforms; f.uT.value = this.clock; f.uAlarm.value = this.alarm; f.uCell.value = Math.max(1, Math.round(this.dpr)); 
     this.composer.render(dt); this.fx.flushed();
+  }
+  /** Fits the shadow map to the view, in whole texels so shadows don't crawl while the map moves. @param {number} x @param {number} z @param {number} e */
+  aimSun(x, z, e) {
+    const c = this.sun.shadow.camera, d = this.v.set(...SUN).normalize(), l = Math.hypot(d.x, d.z);
+    if (Math.abs(c.top - e) > e * 0.02) { c.left = -e * 1.2; c.right = e * 1.2; c.top = e; c.bottom = -e; this.focusShadow(e); c.updateProjectionMatrix(); }
+    const ax = d.z / l, az = -d.x / l, bx = -d.x / l, bz = -d.z / l, sa = (c.right - c.left) / 2048, sb = (c.top - c.bottom) / 2048 / d.y;
+    const a = Math.round((x * ax + z * az) / sa) * sa, b = Math.round((x * bx + z * bz) / sb) * sb, tx = a * ax + b * bx, tz = a * az + b * bz;
+    this.sun.target.position.set(tx, 0, tz); this.sun.position.set(tx + d.x * 1600, d.y * 1600, tz + d.z * 1600);
   }
   /** Keeps the shadow offsets at about a texel, so close up even a rail throws a shadow. @param {number} e half height of the lit area */
   focusShadow(e) {
