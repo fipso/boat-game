@@ -18,7 +18,7 @@ export function bindInput(el, game, ui) {
   el.addEventListener('pointerdown', (e) => {
     if (game.menu) return;
     el.setPointerCapture(e.pointerId);
-    const x = e.clientX, y = e.clientY, ground = view.ground(x, y); Object.assign(game.mouse, { x, y, over: true });
+    const x = e.clientX, y = e.clientY, ground = view.ground(x, y); Object.assign(game.mouse, { x, y, over: true }); view.grab = ground;
     if (e.button === 1) { e.preventDefault(); drag = { kind: 'pan', x, y, ground, moved: true }; return; }
     if (e.button === 2) {
       if (game.arm) { game.disarm(); return; }
@@ -57,7 +57,7 @@ export function bindInput(el, game, ui) {
   });
 
   const finish = (/** @type {PointerEvent} */ e) => {
-    const d = drag; drag = null; if (!d) return;
+    const d = drag; drag = null; view.grab = null; if (!d) return;
     if (d.kind === 'unit' && d.unit && !d.moved) game.select([d.unit.id], e.shiftKey);
     else if (d.kind === 'dive' && game.diving) {
       const { id, depth } = game.diving, group = game.selected.includes(id) ? game.picked.filter((u) => UNITS[u.cls].sub).map((u) => u.id) : [id];
@@ -69,14 +69,14 @@ export function bindInput(el, game, ui) {
     else if (d.kind === 'move') game.commitMove();
   };
   el.addEventListener('pointerup', finish);
-  el.addEventListener('pointercancel', () => { drag = null; game.diving = game.box = game.moving = game.pinned = null; });
-  el.addEventListener('dblclick', (e) => { const u = game.unitAt(e.clientX, e.clientY); if (u && !game.arm) view.lookAt(u.x, u.z, Math.min(view.goal.H, 700)); });
+  el.addEventListener('pointercancel', () => { drag = view.grab = null; game.diving = game.box = game.moving = game.pinned = null; });
+  el.addEventListener('dblclick', (e) => { const u = game.unitAt(e.clientX, e.clientY); if (u && !game.arm) view.closeUp(u); });
   el.addEventListener('wheel', (e) => { e.preventDefault(); if (!game.menu) view.zoomAt(Math.exp(clamp(e.deltaY * (e.deltaMode === 1 ? 24 : 1), -240, 240) * 0.0016), e.clientX, e.clientY); }, { passive: false });
 
   addEventListener('keydown', (e) => {
     if (game.menu || e.ctrlKey || e.metaKey || e.altKey) return;
     keys.add(e.code); if (e.repeat && 'asdg'.includes(e.key.toLowerCase())) return; const k = e.key.toLowerCase(), n = Number(k);
-    if (n >= 1 && n <= 3) { const u = game.units[n - 1]; if (u) { if (game.selected.length === 1 && game.selected[0] === u.id && !e.shiftKey) view.lookAt(u.x, u.z, Math.min(view.goal.H, 1200)); game.select([u.id], e.shiftKey); } }
+    if (n >= 1 && n <= 3) { const u = game.units[n - 1]; if (u) { if (game.selected.length === 1 && game.selected[0] === u.id && !e.shiftKey) view.visit(u, Math.min(view.goal.H, 1200)); game.select([u.id], e.shiftKey); } }
     else if (k === '4') game.select(game.units.map((u) => u.id));
     else if (k === 'q') { if (game.arm === 'torpedo') game.cycleMode(); else game.toggleArm('torpedo'); }
     else if (k === 'w') game.toggleArm('missile'); else if (k === 'e') game.toggleArm('gun'); else if (k === 'r') game.toggleArm('buoy');
@@ -85,7 +85,7 @@ export function bindInput(el, game, ui) {
     else if (k === 'a') game.delegate('attack'); else if (k === 's') game.delegate('sonar'); else if (k === 'd') game.delegate('dodge'); else if (k === 'g') game.delegate('follow');
     else if (k === 'x') for (const u of game.helms) game.session.order({ type: 'stop', unit: u.id });
     else if (k === '+' || k === '=' || k === '-') for (const u of game.helms) game.session.order({ type: 'speed', unit: u.id, level: clamp(u.level + (k === '-' ? -1 : 1), 0, SPEED_LEVELS.length - 1) });
-    else if (k === 'c') { const u = game.lead; if (u) view.lookAt(u.x, u.z); }
+    else if (k === 'c') { const u = game.lead; if (u) view.visit(u); }
     else if (k === ' ') { e.preventDefault(); ui.pause(); } else if (k === 'h') ui.help();
     else if (k === 'escape') { if (game.arm) game.disarm(); else { game.moving = null; drag = null; game.plans = []; } }
   });

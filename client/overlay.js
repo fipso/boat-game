@@ -77,7 +77,7 @@ export class Overlay {
     const c = this.c, g = this.game, w = this.w ?? 0, h = this.h ?? 0, half = g.terrain.size / 2, H = g.view.cam.H;
     c.beginPath(); c.rect(FRAME, FRAME, w - FRAME * 2, h - FRAME * 2); this.stroke(WHITE, 1, 0.55);
     const raw = (H / h) * 110, mag = 10 ** Math.floor(Math.log10(raw)), step = ([1, 2, 5, 10].find((n) => n * mag >= raw) ?? 10) * mag;
-    const show = (/** @type {number} */ v) => { const k = ((v + half) * DISPLAY_SCALE) / 1000; return step * DISPLAY_SCALE < 1000 ? k.toFixed(1) : String(Math.round(k)); };
+    const show = (/** @type {number} */ v) => { const k = ((v + half) * DISPLAY_SCALE) / 1000; return step * DISPLAY_SCALE < 1000 ? k.toFixed(step * DISPLAY_SCALE < 100 ? 2 : 1) : String(Math.round(k)); };
     const tl = g.view.ground(FRAME, FRAME), tr = g.view.ground(w - FRAME, FRAME), bl = g.view.ground(FRAME, h - FRAME);
     c.beginPath();
     for (let x = Math.ceil(tl.x / (step / 5)) * (step / 5), i = Math.round(x / (step / 5)); x < tr.x; x += step / 5, i++) {
@@ -100,10 +100,12 @@ export class Overlay {
     const g = this.game, path = g.session.paths.get(u.id); if (!path?.length) return;
     let i = 0, best = Infinity; path.forEach((p, k) => { const d = dist(p, u); if (d < best) { best = d; i = k; } });
     if (i >= path.length - 1 && u.v < 1) return;
-    const on = g.selected.includes(u.id); this.trace([u, ...path.slice(i + 1)]); this.stroke(WHITE, 1.25, on ? 0.85 : 0.3, [6, 6]);
+    const on = g.selected.includes(u.id), bow = UNITS[u.cls].length * 0.5; this.trace([{ x: u.x + Math.cos(u.h) * bow, z: u.z + Math.sin(u.h) * bow }, ...path.slice(i + 1).filter((p) => dist(p, u) > bow)]); this.stroke(WHITE, 1.25, on ? 0.85 : 0.3, [6, 6]);
     const a = path[path.length - 2] ?? u, b = path[path.length - 1], px = this.pxLength(u.cls);
     if (on && dist(u, b) > 60) { if (px > 26) { this.hullPath(u.cls, b.x, b.z, headingTo(a, b)); this.stroke(WHITE, 1, 0.6); } else { const s = this.at(b.x, 0, b.z); this.c.beginPath(); this.c.arc(s.x, s.y, 4, 0, TAU); this.stroke(WHITE, 1.25, 0.8); } }
   }
+  /** Strength of the outline around a hull. It would only cross out the ship once that fills the screen. @param {number} px */
+  edge(px) { return 1 - 0.92 * smoothstep(520, 1000, px); }
   /** @param {UnitClass} cls */
   pxLength(cls) { return (UNITS[cls].length / this.game.view.cam.H) * (this.h ?? 1); }
 
@@ -126,11 +128,11 @@ export class Overlay {
 
   /** @param {UnitView} u */
   vessel(u) {
-    const g = this.game, spec = UNITS[u.cls], on = g.selected.includes(u.id), px = this.pxLength(u.cls), top = this.at(u.x, 0, u.z), small = 1 - smoothstep(22, 34, px), c = this.c;
+    const g = this.game, spec = UNITS[u.cls], on = g.selected.includes(u.id), px = this.pxLength(u.cls), top = this.at(u.x, 0, u.z), edge = this.edge(px), small = 1 - smoothstep(22, 34, px), c = this.c;
     const dive = g.diving?.id === u.id, hot = !g.arm && !g.moving && g.mouse.over && g.unitAt(g.mouse.x, g.mouse.y)?.id === u.id;
     if (spec.sub) this.depthLine(u, top, on, dive, hot, small);
-    else if (on && px > 26) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1.4, 0.95); }
-    else if (hot && px > 26) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1, 0.5); }
+    else if (on && px > 26) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1.4, 0.95 * edge); }
+    else if (hot && px > 26) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1, 0.5 * edge); }
     if (small > 0) {
       c.save(); c.globalAlpha = small; this.glyph(top, u.h, WHITE, spec.sub, on ? 1.15 : 0.95);
       if (on) { c.beginPath(); c.arc(top.x, top.y, 17, 0, TAU); this.stroke(WHITE, 1.25, 0.9); }
@@ -153,7 +155,7 @@ export class Overlay {
    */
   depthLine(u, top, on, dive, hot, small) {
     const c = this.c, g = this.game, k = g.depthScale, body = this.at(u.x, -u.depth, u.z), open = dive || hot;
-    if (small < 1) { this.hullPath(u.cls, u.x, u.z, u.h, -u.depth, on ? 2.5 : 0.8); this.stroke(WHITE, on ? 1.4 : 1, (on ? 0.95 : 0.35 + 0.4 * smoothstep(60, 160, u.depth)) * (1 - small)); }
+    if (small < 1) { this.hullPath(u.cls, u.x, u.z, u.h, -u.depth, on ? 2.5 : 0.8); this.stroke(WHITE, on ? 1.4 : 1, (on ? 0.95 : 0.35 + 0.4 * smoothstep(60, 160, u.depth)) * (1 - small) * this.edge(this.pxLength(u.cls))); }
     c.beginPath(); c.ellipse(top.x, top.y, 6, 4.6, 0, 0, TAU); this.stroke(WHITE, 1.4, 1 - small * (open ? 0 : 1));
     if (!open) {
       if (small < 1 && body.y - top.y > 5) { c.beginPath(); c.moveTo(top.x, top.y + 5); c.lineTo(top.x, body.y); this.stroke(WHITE, 1, 0.75 * (1 - small)); }
@@ -189,7 +191,7 @@ export class Overlay {
     const title = k.cls ? UNITS[k.cls].label : k.domain === 'sub' ? 'Submarine' : k.domain === 'surface' ? 'Surface ship' : 'Unknown';
     if (g.isFixed(k) && k.cls) {
       const px = this.pxLength(k.cls), sub = UNITS[k.cls].sub, p = this.at(k.x, -k.depth, k.z);
-      if (px > 26) { this.hullPath(k.cls, k.x, k.z, k.h, sub ? -k.depth : 4, 4); this.stroke(RED, hot ? 2 : 1.4, 0.95); } else this.glyph(p, k.h, RED, sub, hot ? 1.2 : 1);
+      if (px > 26) { this.hullPath(k.cls, k.x, k.z, k.h, sub ? -k.depth : 4, 4); this.stroke(RED, hot ? 2 : 1.4, 0.95 * Math.max(0.35, this.edge(px))); } else this.glyph(p, k.h, RED, sub, hot ? 1.2 : 1);
       const y = p.y + Math.max(22, px * 0.16 + 16); this.text(title, p.x, y, { color: RED, align: 'center', bold: true });
       if (k.hp !== null && k.hp < 0.99) { c.beginPath(); c.moveTo(p.x - 24, y + 8); c.lineTo(p.x + 24, y + 8); this.stroke(WHITE, 2, 0.35); c.beginPath(); c.moveTo(p.x - 24, y + 8); c.lineTo(p.x - 24 + 48 * k.hp, y + 8); this.stroke(RED, 2, 1); }
     } else {

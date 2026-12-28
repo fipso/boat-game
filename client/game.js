@@ -1,7 +1,7 @@
 import { BUOY, DEPTH_STOPS, FIX_ERROR, FORMATION, MISSILE_DEPTH, TORPEDO, UNITS } from '../shared/config.js';
 import { bend, createNav, planCourse, searchPattern } from '../shared/course.js';
 import { clamp, dist, headingTo } from '../shared/math.js';
-/** @import { ContactView, SearchPattern, Station, TorpedoMode, UnitView, Vec2, WeaponView } from '../shared/types.js' */
+/** @import { ContactView, SearchPattern, Station, TorpedoMode, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
 /** @import { Session } from './net.js' */
 /** @import { World3D } from './view/world3d.js' */
 /** @import { Terrain } from '../shared/terrain.js' */
@@ -85,19 +85,26 @@ export class Game {
 
   // ---- hit tests in screen space
 
+  /** Pixels from the cursor to a hull, 0 anywhere on it. @param {UnitView | ContactView} o @param {UnitClass} cls @param {number} y height @param {number} sx @param {number} sy */
+  toHull(o, cls, y, sx, sy) {
+    const v = this.view, L = UNITS[cls].length / 2, c = Math.cos(o.h) * L, s = Math.sin(o.h) * L, a = v.project(o.x - c, y, o.z - s), b = v.project(o.x + c, y, o.z + s), dx = b.x - a.x, dy = b.y - a.y;
+    const k = clamp(((sx - a.x) * dx + (sy - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    return Math.max(0, Math.hypot(a.x + dx * k - sx, a.y + dy * k - sy) - (UNITS[cls].beam / 2 / v.cam.H) * v.height);
+  }
   /** @param {number} x @param {number} y @returns {UnitView | undefined} */
   unitAt(x, y) {
-    let best, bd = Infinity;
+    let best, bd = 20;
     for (const u of this.units) {
-      const px = (UNITS[u.cls].length / this.view.cam.H) * this.view.height, reach = Math.max(20, px * 0.5);
-      for (const y0 of UNITS[u.cls].sub ? [-u.depth, 0] : [0]) { const p = this.view.project(u.x, y0, u.z), d = Math.hypot(p.x - x, p.y - y); if (d < reach && d < bd) { bd = d; best = u; } }
+      const sub = UNITS[u.cls].sub, top = this.view.project(u.x, 0, u.z);
+      // A ship is as tall as its deckhouse. A submarine can also be picked by its mark on the surface.
+      for (const d of sub ? [this.toHull(u, u.cls, -u.depth, x, y), Math.hypot(top.x - x, top.y - y)] : [this.toHull(u, u.cls, 0, x, y), this.toHull(u, u.cls, 12, x, y)]) if (d < bd) { bd = d; best = u; }
     }
     return best;
   }
   /** @param {number} x @param {number} y @returns {ContactView | undefined} */
   contactAt(x, y) {
     let best, bd = 26;
-    for (const c of this.session.contacts) { const p = this.view.project(c.x, 0, c.z), d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = c; } }
+    for (const c of this.session.contacts) { const p = this.view.project(c.x, 0, c.z), d = Math.min(Math.hypot(p.x - x, p.y - y), c.cls && this.isFixed(c) ? this.toHull(c, c.cls, -c.depth, x, y) + 6 : Infinity); if (d < bd) { bd = d; best = c; } }
     return best;
   }
   /** @param {number} x @param {number} y @returns {WeaponView | undefined} */

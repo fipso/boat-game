@@ -47,13 +47,13 @@ export function createWater(heights, size) {
         float px=uPx, lh=log2(uH)/3.3219281, chart=smoothstep(3.75,4.15,lh), near=1.-smoothstep(3.0,3.6,lh);
 
         // Surface slope. Every octave fades out before it can alias, so the sea stays calm at any zoom.
-        vec2 sl=vec2(0), rip=vec2(0); float L=900., a=.5, amp=0.; mat2 R=mat2(.8,.6,-.6,.8); vec2 q=p;
-        for(int i=0;i<9;i++){
+        vec2 sl=vec2(0), rip=vec2(0), swell=vec2(0); float L=900., a=.5, amp=0., big=0.; mat2 R=mat2(.8,.6,-.6,.8); vec2 q=p;
+        for(int i=0;i<12;i++){
           float w=smoothstep(3.,9.,L/px)*(1.-smoothstep(.9,2.2,L/uH));
-          if(w>0.){ vec2 w1=q/L; float t=uT*.55*sqrt(90./L); vec2 g=nd(w1+vec2(t,t*.4)).yz+nd(w1*1.13-vec2(t*.6,-t*.8)+17.).yz; sl+=g*w*a; amp+=w*a; if(L<60.) rip+=g*w; }
+          if(w>0.){ vec2 w1=q/L; float t=uT*.55*sqrt(90./L); vec2 g=nd(w1+vec2(t,t*.4)).yz+nd(w1*1.13-vec2(t*.6,-t*.8)+17.).yz; sl+=g*w*a; amp+=w*a; if(L<60.) rip+=g*w; if(L>12.){ swell+=g*w*a; big+=w*a; } }
           q=R*q; L*=.5; a*=.97;
         }
-        sl/=max(amp,.001);
+        sl/=max(amp,.001); swell/=max(big,.001); // only the longer waves bend what is below, or a submarine would tear up close
 
         // Light through clear water: red dies first, then green, which is all it takes to get turquoise.
         vec2 pr=p+sl*near*3.4;
@@ -70,7 +70,7 @@ export function createWater(heights, size) {
 
         // Submarines and torpedoes, bent by the surface.
         if(uH<14000.){
-          vec4 u=texture2D(tUnder,scr+vec2(sl.x,-sl.y)*near*vec2(uRes.y/uRes.x,1.)*2.2/uH,.35);
+          vec4 u=texture2D(tUnder,scr+vec2(swell.x,-swell.y)*near*vec2(uRes.y/uRes.x,1.)*2.2/uH,.35);
           col=mix(col,u.rgb/max(u.a,.001)*(.84+ca*.6),clamp(u.a*1.05,0.,1.));
         }
 

@@ -12,7 +12,8 @@ const fragmentShader = /* glsl */ `
   precision highp float; precision highp int; varying vec4 vD; varying vec2 vB; varying vec2 vP; uniform float uT,uBeam,uLen,uThin,uFade; ${NOISE}
   void main(){
     float lat=abs(vD.x), s=vD.y, k=vB.y, age=uT-vB.x;
-    float fn=nd(vP/6.+vec2(uT*.15,0)).x*.45+nd(mat2(.8,.6,-.6,.8)*vP/2.7).x*.33+nd(vP/1.2).x*.22, a;
+    float fn=nd(vP/6.+vec2(uT*.15,0)).x*.45+nd(mat2(.8,.6,-.6,.8)*vP/2.7).x*.33+nd(vP/1.2).x*.22, a, close=1.-smoothstep(.05,.3,length(fwidth(vP)));
+    fn+=close*((nd(vP/.55+uT*.3).x-.5)*.30+(nd(mat2(.6,-.8,.8,.6)*vP/.23).x-.5)*.20); // bubbles, once they are big enough to see
     if(uThin>.5){ // torpedo bubbles
       a=smoothstep(3.6+s*.012,.6,lat)*exp(-s/260.)*smoothstep(.36,.72,fn+.22*exp(-s/90.))*.85;
     } else {

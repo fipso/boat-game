@@ -71,7 +71,7 @@ export class Hud {
     this.help = el(`<div class="sheet card" role="dialog" aria-label="Controls"><div><h2>Controls</h2><div class="keys">${[
       ['Left click', 'Select a vessel. Shift adds more.'], ['Right click', 'Sail there. Hold and drag to set the final heading.'],
       ['Pull a submarine', 'Drag it down to dive, up to surface.'], ['Shift + right click', 'Add another waypoint.'],
-      ['Right click an enemy', 'Attack with whatever fits.'], ['Drag the sea', 'Move the view. The wheel zooms to the cursor.'],
+      ['Right click an enemy', 'Attack with whatever fits.'], ['Drag the sea', 'Move the view. The wheel zooms to the cursor.'], ['Double click a vessel', 'Fly in close. The view sails along with it.'],
       ['Q', 'Torpedo. Press again for direct, search or wait.'], ['W, E, R', 'Missile, gun, sonar buoy.'],
       ['Press and pull', 'While aiming a torpedo, bends its path.'], ['T', 'Change the search pattern.'],
       ['F', 'Active ping. Finds them, and they hear you.'], ['+ and −', 'Engine order. Slow is quiet.'],
@@ -86,7 +86,7 @@ export class Hud {
     this.console.addEventListener('click', (e) => {
       const b = /** @type {Element} */ (e.target).closest('button'); if (!b) return; const g = this.game, d = /** @type {HTMLElement} */ (b).dataset; b.blur();
       if (d.crew) { const u = g.units.find((o) => o.id === Number(d.of)); if (u) g.delegate(/** @type {Station} */ (d.crew), [u]); }
-      else if (d.unit) { const id = Number(d.unit); if (g.selected.length === 1 && g.selected[0] === id && !e.shiftKey) { const u = g.units.find((o) => o.id === id); if (u) g.view.lookAt(u.x, u.z, Math.min(g.view.goal.H, 1200)); } g.select([id], e.shiftKey); }
+      else if (d.unit) { const id = Number(d.unit); if (g.selected.length === 1 && g.selected[0] === id && !e.shiftKey) { const u = g.units.find((o) => o.id === id); if (u) g.view.visit(u, Math.min(g.view.goal.H, 1200)); } g.select([id], e.shiftKey); }
       else if (d.level) for (const u of g.helms) g.session.order({ type: 'speed', unit: u.id, level: Number(d.level) });
       else if (d.mode) { const m = /** @type {TorpedoMode} */ (d.mode); if (g.arm === 'torpedo' && g.mode === m && m === 'search') g.cyclePattern(); g.mode = m; if (g.arm !== 'torpedo') g.toggleArm('torpedo'); }
       else if (d.arm) { const u = g.lead; if (d.arm === 'gun' && u?.gunAt && g.arm !== 'gun') g.session.order({ type: 'ceasefire', unit: u.id }); else g.toggleArm(/** @type {Arm} */ (d.arm)); }
