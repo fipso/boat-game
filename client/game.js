@@ -25,6 +25,8 @@ export class Game {
     this.mode = 'search';
     /** @type {SearchPattern} */
     this.pattern = 'snake';
+    /** Missiles per order, by vessel. One until the player asks for more. @type {Map<number, number>} */
+    this.salvos = new Map();
     this.mouse = { x: 0, y: 0, over: false };
     /** Point pressed while aiming a torpedo; dragging from it bends the path. @type {Vec2 | null} */
     this.pinned = null;
@@ -79,6 +81,16 @@ export class Game {
   disarm() { this.arm = null; this.pinned = null; }
   cycleMode() { this.mode = this.mode === 'direct' ? 'search' : this.mode === 'search' ? 'wait' : 'direct'; }
   cyclePattern() { this.pattern = this.pattern === 'snake' ? 'circle' : this.pattern === 'circle' ? 'spiral' : 'snake'; }
+
+  /** Missiles the next order sends, never more than are left. @param {UnitView} u */
+  salvo(u) { return Math.min(this.salvos.get(u.id) ?? 1, u.missiles); }
+  /** Changes how many missiles an order sends, for every selected vessel that has some. @param {number} by */
+  changeSalvo(by) {
+    const u = this.lead; if (!u?.missiles) return; const n = clamp(this.salvo(u) + by, 1, u.missiles);
+    for (const o of this.picked) if (o.missiles) this.salvos.set(o.id, n);
+  }
+  /** @param {UnitView} u @param {Vec2} p @param {ContactView} [c] */
+  fireMissiles(u, p, c) { this.session.order({ type: 'missile', unit: u.id, x: p.x, z: p.z, contact: c?.id ?? null, count: this.salvo(u) }); }
 
   /** @param {UnitView} u @param {Arm} arm */
   range(u, arm) { const s = UNITS[u.cls]; return arm === 'torpedo' ? TORPEDO.range : arm === 'missile' ? s.missileRange : arm === 'gun' ? s.gun : BUOY.range; }
@@ -152,7 +164,7 @@ export class Game {
   fire(x, y, keep) {
     const u = this.shooter(), c = this.contactAt(x, y), p = c ?? this.view.ground(x, y); if (!u || !this.arm) return;
     if (this.arm === 'torpedo') { const t = this.torpedoPlan(); if (t) this.session.order({ type: 'torpedo', unit: t.unit.id, path: t.path, mode: this.mode, pattern: this.pattern }); }
-    else if (this.arm === 'missile') this.session.order({ type: 'missile', unit: u.id, x: p.x, z: p.z, contact: c?.id ?? null });
+    else if (this.arm === 'missile') this.fireMissiles(u, p, c);
     else if (this.arm === 'gun') this.session.order({ type: 'gun', unit: u.id, x: p.x, z: p.z, contact: c?.id ?? null });
     else this.session.order({ type: 'buoy', unit: u.id, x: p.x, z: p.z });
     this.pinned = null; if (!keep && this.arm !== 'buoy' && this.arm !== 'missile') this.disarm();
@@ -163,7 +175,7 @@ export class Game {
     for (const u of this.picked) {
       const s = UNITS[u.cls], d = dist(u, c), T = (d / TORPEDO.speed) * 0.75, aim = { x: c.x + Math.cos(c.h) * c.v * T, z: c.z + Math.sin(c.h) * c.v * T };
       if (c.domain !== 'sub' && s.gun && d < s.gun && c.err < 300) this.session.order({ type: 'gun', unit: u.id, x: c.x, z: c.z, contact: c.id });
-      else if (c.domain !== 'sub' && u.missiles && d < s.missileRange && (!s.sub || u.depth <= MISSILE_DEPTH)) this.session.order({ type: 'missile', unit: u.id, x: c.x, z: c.z, contact: c.id });
+      else if (c.domain !== 'sub' && u.missiles && d < s.missileRange && (!s.sub || u.depth <= MISSILE_DEPTH)) this.fireMissiles(u, c, c);
       else if (u.torpedoes) this.session.order({ type: 'torpedo', unit: u.id, path: bend(u, { x: u.x + (aim.x - u.x) * 0.85, z: u.z + (aim.z - u.z) * 0.85 }, { x: (u.x + aim.x) / 2, z: (u.z + aim.z) / 2 }), mode: 'search', pattern: 'snake' });
     }
   }

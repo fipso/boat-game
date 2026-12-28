@@ -1,4 +1,4 @@
-import { BUOY, DECOY, GUN, MISSILE, PERISCOPE, SAM, TORPEDO, TURRET } from '../shared/config.js';
+import { BUOY, DECOY, GUN, MISSILE, MISSILE_DEPTH, PERISCOPE, SAM, TORPEDO, TURRET } from '../shared/config.js';
 import { searchPattern } from '../shared/course.js';
 import { angleDiff, approach, bearing, clamp, dist, headingTo, TAU } from '../shared/math.js';
 import { flash, loudness, notices } from './sensors.js';
@@ -33,6 +33,7 @@ import { enemyOf } from './world.js';
  * @property {number} [hears]
  *
  * @typedef {{ side: Side, x: number, z: number, at: number, from: Unit }} Shell
+ * @typedef {{ x: number, z: number, contact: string | null, left: number }} Salvo  `left` missiles still to go.
  */
 
 /** @param {World} w @param {Partial<Weapon> & { side: Side, kind: Weapon['kind'], x: number, z: number, h: number, left: number }} o @returns {Weapon} */
@@ -72,15 +73,45 @@ export function wakeTorpedo(w, t, delay) {
   t.wakeAt = undefined; t.mode = 'search'; t.state = 'search'; t.path = searchPattern(t, t.h, t.pattern ?? 'circle');
 }
 
-/** @param {World} w @param {Unit} u @param {Vec2} p @param {string | null} contact */
+/** One missile, right now. Waits for the player's salvos. @param {World} w @param {Unit} u @param {Vec2} p @param {string | null} contact */
 export function fireMissile(w, u, p, contact) {
-  if (u.missiles <= 0 || u.cd.missile > 0) return false;
-  if (dist(u, p) > u.spec.missileRange) { w.log(u.side, `${u.name}: target is out of missile range`, 'warn', u); return false; }
-  u.missiles--; u.cd.missile = MISSILE.cooldown;
-  spawn(w, { side: u.side, kind: 'missile', x: u.x, z: u.z, y: u.spec.sub ? -u.depth : 8, h: headingTo(u, p), left: u.spec.missileRange * 1.15, from: u, goal: { x: p.x, z: p.z }, contact });
-  w.show({ type: 'launch', kind: 'missile', x: u.x, z: u.z, h: u.h, unit: u.id, depth: u.depth }, u.side);
-  flash(w, u, dist(u, p) < 6000 ? 450 : 1400);
+  if (u.missiles <= 0 || u.cd.missile > 0 || u.salvos.length || !canLaunch(w, u, p)) return false;
+  launch(w, u, p, contact); u.cd.missile = MISSILE.cooldown;
   return true;
+}
+
+/** Several missiles with one order. Salvos queue, so targets can be given one after another. @param {World} w @param {Unit} u @param {Vec2} p @param {string | null} contact @param {number} count */
+export function orderSalvo(w, u, p, contact, count) {
+  if (!u.spec.missiles) return;
+  const free = u.missiles - u.salvos.reduce((n, s) => n + s.left, 0), left = clamp(Math.floor(count), 1, free);
+  if (free <= 0) return w.log(u.side, u.missiles ? `${u.name}: every missile already has a target` : `${u.name}: no missiles left`, 'warn', u);
+  if (canLaunch(w, u, p)) u.salvos.push({ x: p.x, z: p.z, contact, left });
+}
+
+/** @param {World} w @param {Unit} u @param {Vec2} p */
+function canLaunch(w, u, p) {
+  if (u.spec.sub && u.depth > MISSILE_DEPTH) { w.log(u.side, `${u.name}: come up to ${MISSILE_DEPTH} m to launch missiles`, 'warn', u); return false; }
+  if (dist(u, p) > u.spec.missileRange) { w.log(u.side, `${u.name}: target is out of missile range`, 'warn', u); return false; }
+  return true;
+}
+
+/** Sends off what was ordered, one volley after another. @param {World} w @param {Unit} u */
+function stepSalvo(w, u) {
+  const s = u.salvos[0]; if (!s || u.cd.missile > 0) return;
+  if (!canLaunch(w, u, s)) { u.salvos.shift(); return; }
+  launch(w, u, s, s.contact); u.rippled++;
+  if (--s.left <= 0) u.salvos.shift();
+  const more = u.salvos.length > 0 && u.rippled < u.spec.volley; u.cd.missile = more ? MISSILE.ripple : MISSILE.cooldown; if (!more) u.rippled = 0;
+}
+
+/** @param {World} w @param {Unit} u @param {Vec2} p @param {string | null} contact */
+function launch(w, u, p, contact) {
+  // Cells fore and aft take turns, so a volley does not climb as one missile.
+  const k = u.spec.length * (u.missiles % 2 ? -0.2 : 0.2), x = u.x + Math.cos(u.h) * k, z = u.z + Math.sin(u.h) * k;
+  u.missiles--;
+  spawn(w, { side: u.side, kind: 'missile', x, z, y: u.spec.sub ? -u.depth : 8, h: headingTo(u, p), left: u.spec.missileRange * 1.15, from: u, goal: { x: p.x, z: p.z }, contact });
+  w.show({ type: 'launch', kind: 'missile', x, z, h: u.h, unit: u.id, depth: u.depth }, u.side);
+  flash(w, u, dist(u, p) < 6000 ? 450 : 1400);
 }
 
 /** @param {World} w @param {Unit} u @param {Vec2} p @param {string | null} contact */
@@ -106,7 +137,7 @@ export function dropBuoy(w, u, p) {
 
 /** @param {World} w @param {number} dt */
 export function stepWeapons(w, dt) {
-  for (const u of w.units) defend(w, u);
+  for (const u of w.units) { defend(w, u); stepSalvo(w, u); }
   for (const o of w.weapons) {
     if (o.kind === 'torpedo') torpedo(w, o, dt);
     else if (o.kind === 'missile') missile(w, o, dt);

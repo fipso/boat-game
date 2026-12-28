@@ -278,8 +278,15 @@ export class World3D {
     best.m.aimTo = a; best.m.busy = kind === 'gun' ? 9 : 3; const { reach, lift, at: on } = best.m.on;
     return { x: best.x + Math.cos(a) * reach, y: on[1] + lift, z: best.z + Math.sin(a) * reach, a };
   }
-  /** Where a weapon leaves a vessel, measured from the vessel's middle. @param {Vessel | undefined} v @param {'missile' | 'sam' | 'buoy'} kind */
-  port(v, kind) { const p = v?.model.from[kind]; return v && p ? { x: Math.cos(v.h) * p[0] - Math.sin(v.h) * p[2], y: p[1], z: Math.sin(v.h) * p[0] + Math.cos(v.h) * p[2] } : { x: 0, y: 9, z: 0 }; }
+  /**
+   * Where a weapon leaves a vessel. The rules launch a volley from ahead of and behind the middle in turn (`at`), which picks the cell here.
+   * @param {Vessel | undefined} v @param {'missile' | 'sam' | 'buoy'} kind @param {Vec2} at @returns {{ x: number, y: number, z: number }}
+   */
+  port(v, kind, at) {
+    const p = v?.model.from[kind]; if (!v || !p) return { x: at.x, y: 9, z: at.z };
+    const o = v.root.position, c = Math.cos(v.h), s = Math.sin(v.h), ahead = c * (at.x - o.x) + s * (at.z - o.z), k = kind === 'missile' && Math.abs(ahead) > 5 ? Math.sign(ahead) : 0, x = p[0] + k, z = p[2] + k;
+    return { x: o.x + c * x - s * z, y: p[1], z: o.z + s * x + c * z };
+  }
 
   /** @param {WeaponView[]} weapons @param {number} dt */
   syncOrdnance(weapons, dt) {
@@ -291,8 +298,8 @@ export class World3D {
         const wet = w.kind === 'torpedo', mesh = new THREE.Mesh(wet ? this.geo.torpedo : w.kind === 'buoy' ? this.geo.buoy : this.geo.missile, wet ? this.underMaterial : this.hullMaterial);
         mesh.castShadow = !wet; mesh.rotation.order = 'YXZ'; const wake = wet ? new Wake('torpedo') : null; if (wake) this.scene.add(wake.mesh);
         (wet ? this.under : this.scene).add(mesh); 
-        // The rules launch from the middle of a ship. Here a missile rises from its own cell and slides onto its course.
-        const off = w.kind === 'missile' || w.kind === 'sam' ? this.port(this.vesselAt(w.x, w.z), w.kind) : { x: 0, z: 0 };
+        // A missile rises from its own cell and slides onto the course the rules gave it.
+        const from = w.kind === 'missile' || w.kind === 'sam' ? this.port(this.vesselAt(w.x, w.z), w.kind, w) : w, off = { x: from.x - w.x, z: from.z - w.z };
         o = { mesh, wake, last: { x: w.x + off.x, y: w.y, z: w.z + off.z }, off, used: true, kind: w.kind }; this.ordnance.set(w.id, o);
       }
       o.used = true; const m = o.mesh, size = clamp(this.cam.H / 700, 1, 3); o.off.x *= Math.exp(-dt * 1.6); o.off.z *= Math.exp(-dt * 1.6); const wx = w.x + o.off.x, wz = w.z + o.off.z;
@@ -346,11 +353,11 @@ export class World3D {
     } else if (e.type === 'splash') { if (e.land) for (let i = 0; i < 12; i++) fx.puff(SMOKE, e.x, 4, e.z, [(Math.random() - 0.5) * 30, 18 * Math.random(), (Math.random() - 0.5) * 30], 2.5, 3, 12, [0.74, 0.68, 0.56, 0.8]); else fx.column(e.x, e.z, e.size ?? 1); }
     else if (e.type === 'launch') {
       if (e.kind === 'torpedo') { if ((e.depth ?? 0) < 20) fx.mark(FOAM, e.x, e.z, 5, 4, 15, 0.8); return; }
-      const deep = (e.depth ?? 0) > 2, p = this.port(this.vesselAt(e.x, e.z, e.unit), e.kind === 'sam' ? 'sam' : 'missile'), x = e.x + p.x, z = e.z + p.z;
+      const deep = (e.depth ?? 0) > 2, p = this.port(this.vesselAt(e.x, e.z, e.unit), e.kind === 'sam' ? 'sam' : 'missile', { x: e.x, z: e.z }), { x, z } = p;
       if (deep) fx.column(x, z, 0.9); fx.puff(FIRE, x, p.y + 5, z, [0, 10, 0], 0.4, 5, 11);
       for (let i = 0; i < 22; i++) fx.puff(SMOKE, x, p.y + i * 4, z, [(Math.random() - 0.5) * 34, Math.random() * 12, (Math.random() - 0.5) * 34], 5 + Math.random() * 4, 5, 15 + Math.random() * 9, [0.97, 0.98, 1, 0.75]);
     } else if (e.type === 'shell') {
-      const v = this.vesselAt(e.x, e.z, e.unit), buoy = e.kind === 'buoy', p = this.port(v, 'buoy'), m = buoy ? { x: e.x + p.x, y: p.y, z: e.z + p.z, a: 0 } : this.train(v, 'gun', { x: e.x, z: e.z }, { x: e.tx, z: e.tz }), c = Math.cos(m.a), s = Math.sin(m.a);
+      const v = this.vesselAt(e.x, e.z, e.unit), buoy = e.kind === 'buoy', m = buoy ? { ...this.port(v, 'buoy', { x: e.x, z: e.z }), a: 0 } : this.train(v, 'gun', { x: e.x, z: e.z }, { x: e.tx, z: e.tz }), c = Math.cos(m.a), s = Math.sin(m.a);
       if (!buoy) { fx.puff(FIRE, m.x, m.y, m.z, [c * 20, 0, s * 20], 0.16, 3, 7); for (let i = 0; i < 4; i++) fx.puff(SMOKE, m.x + c, m.y, m.z + s, [c * 40 + Math.random() * 9, 4, s * 40 + Math.random() * 9], 1.5, 2, 7, [0.86, 0.87, 0.88, 0.6]); }
       this.streaks.push({ x: m.x, y: m.y, z: m.z, tx: e.tx, ty: 0, tz: e.tz, t: 0, T: e.T, arc: Math.hypot(e.tx - e.x, e.tz - e.z) * 0.13, len: buoy ? 7 : 17, wide: buoy ? 2.6 : 1.5, color: buoy ? new THREE.Color(1, 0.96, 0.9) : new THREE.Color(1.9, 1.35, 0.7) });
       if (e.kind === 'buoy') setTimeout(() => fx.column(e.tx, e.tz, 0.35), e.T * 1000);

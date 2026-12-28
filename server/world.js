@@ -1,11 +1,11 @@
-import { DEPTH_STOPS, DRAFT, KNOT, MISSILE_DEPTH, PING, SPEED_LEVELS, TICK, UNITS } from '../shared/config.js';
+import { DEPTH_STOPS, DRAFT, KNOT, PING, SPEED_LEVELS, TICK, UNITS } from '../shared/config.js';
 import { createNav, planCourse } from '../shared/course.js';
 import { angleDiff, approach, clamp, dist, headingTo, rng } from '../shared/math.js';
 import { createTerrain } from '../shared/terrain.js';
 import { stepAi } from './ai.js';
 import { assign, stationSpeed, stepCrew, takeHelm } from './crew.js';
 import { sensePing, stepSensors } from './sensors.js';
-import { dropBuoy, fireGun, fireMissile, fireTorpedo, steerTorpedo, stepWeapons, wakeTorpedo } from './weapons.js';
+import { dropBuoy, fireGun, fireTorpedo, orderSalvo, steerTorpedo, stepWeapons, wakeTorpedo } from './weapons.js';
 /** @import { Command, GameEvent, Posture, Side, Station, UnitClass, UnitSpec, Vec2 } from '../shared/types.js' */
 /** @import { Nav } from '../shared/course.js' */
 /** @import { Terrain } from '../shared/terrain.js' */
@@ -39,6 +39,8 @@ import { dropBuoy, fireGun, fireMissile, fireTorpedo, steerTorpedo, stepWeapons,
  * @property {Vec2[]} path
  * @property {number} pathV              Bumped when the course changes, so snapshots can skip it.
  * @property {{ x: number, z: number, contact: string | null, spread: number } | null} gun
+ * @property {import('./weapons.js').Salvo[]} salvos  Missiles ordered but still in their cells.
+ * @property {number} rippled            Missiles of the current volley that are already away.
  * @property {number} astern             Seconds left of backing off a shoal.
  * @property {Record<'gun' | 'missile' | 'sam' | 'ping' | 'decoy' | 'buoy' | Station, number>} cd
  * @property {Record<Station, number>} crew  Level of each crew station.
@@ -83,7 +85,7 @@ export class World {
         id: this.nextId++, side, cls: s.cls, spec, name: s.name, x: s.x, z: s.z, h: s.h, v: 0,
         depth: s.depth ?? 0, depthOrder: s.depth ?? 0, hp: spec.hp, level: 2, radar: spec.radar > 0 && side === 'blue', posture: 'defend',
         tubes: Array(spec.tubes).fill(1), torpedoes: spec.torpedoes, missiles: spec.missiles, sams: spec.sams, turrets: spec.turrets.map(() => ({ target: null, ready: 0 })), buoys: spec.buoys,
-        path: [], pathV: 0, gun: null, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0 },
+        path: [], pathV: 0, gun: null, salvos: [], rippled: 0, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0 },
         crew: { ...spec.crew, ...s.crew }, duty: { attack: false, sonar: false, dodge: (s.crew?.dodge ?? spec.crew.dodge) > 0 }, leader: null, slot: null, dodge: null, alert: -1,
         ai: s.patrol ? { patrol: s.patrol, leg: 0, next: 0, evade: 0, strike: 20 } : { patrol: [], leg: 0, next: 0, evade: 0, strike: 20 },
       });
@@ -210,9 +212,7 @@ export class World {
         if (Array.isArray(c.path) && c.path.length && c.path.length <= 80 && c.path.every((p) => p && num(p.x) && num(p.z))
           && ['direct', 'search', 'wait'].includes(c.mode) && ['snake', 'circle', 'spiral'].includes(c.pattern)) fireTorpedo(this, u, c.path, c.mode, c.pattern);
         return;
-      case 'missile':
-        if (u.spec.sub && u.depth > MISSILE_DEPTH) return this.log(side, `${u.name}: come up to ${MISSILE_DEPTH} m to launch missiles`, 'warn', u);
-        return void fireMissile(this, u, c, c.contact ?? null);
+      case 'missile': return orderSalvo(this, u, c, c.contact ?? null, num(c.count) ? Number(c.count) : 1);
       case 'gun': return void fireGun(this, u, c, c.contact ?? null);
       case 'ceasefire': u.gun = null; u.duty.attack = false; return;
       case 'buoy': return dropBuoy(this, u, c);

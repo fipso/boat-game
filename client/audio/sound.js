@@ -140,7 +140,7 @@ export class Sound {
 
   look() {
     const g = this.game, d = g.diving;
-    return { picked: g.selected.join(), fish: g.fish, arm: g.arm, mode: g.mode, pattern: g.pattern, dive: d ? d.depth : null, contacts: new Set(g.session.contacts.map((c) => c.id)), goals: g.session.latest?.objectives.map((o) => o.state).join() ?? '', tubes: new Map(g.units.map((u) => [u.id, u.tubes.filter((t) => t >= 1).length])) };
+    return { picked: g.selected.join(), fish: g.fish, arm: g.arm, mode: g.mode, pattern: g.pattern, salvo: g.salvos.get(g.selected[0]) ?? 1, dive: d ? d.depth : null, contacts: new Set(g.session.contacts.map((c) => c.id)), goals: g.session.latest?.objectives.map((o) => o.state).join() ?? '', tubes: new Map(g.units.map((u) => [u.id, u.tubes.filter((t) => t >= 1).length])) };
   }
 
   /** @param {number} dt real seconds */
@@ -160,6 +160,7 @@ export class Sound {
     if (now.fish !== was.fish && now.fish !== null) this.play('select', { gain: 0.42, rate: 1.5 });
     if (now.arm !== was.arm) { if (now.arm) this.play('arm', { gain: 0.55, rate: { torpedo: 0.84, missile: 1, gun: 0.75, buoy: 1.19 }[now.arm] }); else if (!fired) this.play('disarm', { gain: 0.45 }); }
     else if (now.mode !== was.mode) this.play('toggle', { gain: 0.6, rate: { direct: 1.1, search: 1, wait: 0.88 }[now.mode] }); else if (now.pattern !== was.pattern) this.play('notch', { gain: 0.7 });
+    if (now.salvo !== was.salvo && now.picked === was.picked) this.play('notch', { gain: 0.7, rate: 0.9 + 0.04 * now.salvo });
     // The depth line clicks every ten metres, lower as it goes down, and rings at the marked depths.
     if (now.dive !== null && now.dive !== was.dive) {
       if (DEPTH_STOPS.some((d) => d.depth === now.dive)) this.play('snap', { gain: 0.5, rate: lerp(1.2, 0.6, now.dive / 320) });

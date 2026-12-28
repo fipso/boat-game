@@ -32,6 +32,7 @@
  * @property {number} tubes
  * @property {number} torpedoes   Reserve including what is loaded.
  * @property {number} missiles
+ * @property {number} volley      Missiles that leave together.
  * @property {number} missileRange
  * @property {number} sams
  * @property {number[][]} turrets  Where each close-in turret stands: metres ahead, metres to the right, height.
@@ -137,7 +138,7 @@
  *   { type: 'torpedo', unit: number, path: Vec2[], mode: TorpedoMode, pattern: SearchPattern } |
  *   { type: 'steer', weapon: number, x: number, z: number } |
  *   { type: 'wake', weapon: number, delay?: number } |
- *   { type: 'missile', unit: number, x: number, z: number, contact?: string | null } |
+ *   { type: 'missile', unit: number, x: number, z: number, contact?: string | null, count?: number } |
  *   { type: 'gun', unit: number, x: number, z: number, contact?: string | null } |
  *   { type: 'ceasefire', unit: number } |
  *   { type: 'buoy', unit: number, x: number, z: number } |
