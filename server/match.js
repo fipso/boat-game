@@ -1,6 +1,6 @@
 import { SNAPSHOT_EVERY, TICK } from '../shared/config.js';
 import { clamp, dist } from '../shared/math.js';
-import { contactView, loudness } from './sensors.js';
+import { contactView, loudness, notices } from './sensors.js';
 import { World } from './world.js';
 /** @import { ClientMessage, ServerMessage, Side, Snapshot, UnitView, WeaponView } from '../shared/types.js' */
 /** @import { Mission } from './missions/index.js' */
@@ -105,7 +105,7 @@ export class Match {
   /** @param {Side} side @param {Weapon} o */
   senses(side, o) {
     if (o.kind === 'buoy' || o.state === 'sleep') return false;
-    return this.world.units.some((u) => u.side === side && dist(u, o) < (o.kind === 'torpedo' ? 2500 : u.radar ? 4200 : 1600));
+    return this.world.units.some((u) => u.side === side && notices(this.world, u, o));
   }
 }
 
@@ -113,7 +113,7 @@ export class Match {
 function unitView(u) {
   return {
     id: u.id, cls: u.cls, name: u.name, x: u.x, z: u.z, h: u.h, v: u.v, depth: u.depth, depthOrder: u.depthOrder, hp: Math.max(0, u.hp / u.spec.hp),
-    level: u.level, radar: u.radar, posture: u.posture, tubes: u.tubes, torpedoes: u.torpedoes, missiles: u.missiles, sams: u.sams, buoys: u.buoys,
+    level: u.level, radar: u.radar, posture: u.posture, tubes: u.tubes, torpedoes: u.torpedoes, missiles: u.missiles, sams: u.sams, turrets: u.turrets.map((t) => t.target !== null), buoys: u.buoys,
     gunAt: u.gun ? { x: u.gun.x, z: u.gun.z } : null, pingIn: Math.max(0, u.cd.ping), heard: clamp(loudness(u) / 1.2, 0, 1),
     leader: u.leader, dodging: u.dodge !== null,
     crew: {

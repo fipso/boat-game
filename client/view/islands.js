@@ -1,93 +1,225 @@
 import * as THREE from 'three';
-import { noise, rng } from '../../shared/math.js';
-import { NOISE, SUN } from './glsl.js';
+import { clamp, noise, rng, smoothstep, TAU } from '../../shared/math.js';
+import { createDrift } from './drift.js';
+import { boulder, leafMap, palm, tree } from './foliage.js';
+import { BED, CLOUDS, NOISE, SUN, WIND } from './glsl.js';
+import { noiseMap } from './noise.js';
 /** @import { Terrain } from '../../shared/terrain.js' */
+/** @import { Shape } from './foliage.js' */
+
+const CELL = 10, TILE = 800, N = TILE / CELL;
+/** View heights where each level of detail ends; past the last one plants are only colour on the ground. */
+const LEVELS = [760, 2000, 7500], SHRUBS = 2600;
+/** Grid cells per land quad at each level. The coast is cut per pixel, so it stays sharp on a coarse grid. */
+const STRIDE = [1, 1, 2, 4];
 
 /**
- * Island meshes, trees and rocks. Overlapping islands share one grid so there are no seams.
- * @param {Terrain} terrain
+ * The ground as it looks. Coasts are exactly the server's, since ships run aground on them;
+ * inland it gains ridges and gullies that only matter to the eye.
+ * @param {Terrain} terrain @param {number} x @param {number} z
  */
-export function createIslands(terrain) {
-  const group = new THREE.Group(), uniforms = { uChart: { value: 0 }, uNear: { value: 1 }, uSun: { value: new THREE.Vector3(...SUN).normalize() } };
-  const material = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: /* glsl */ `varying vec3 vP,vN; void main(){ vP=position; vN=normal; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-    fragmentShader: /* glsl */ `
-      precision highp float; precision highp int; varying vec3 vP,vN; uniform float uChart,uNear; uniform vec3 uSun; ${NOISE}
-      void main(){
-        vec2 p=vP.xz; float h=vP.y; vec3 n=normalize(vN);
-        float g=nd(p/31.).x*.45+nd(mat2(.8,.6,-.6,.8)*p/12.).x*.35+nd(p/4.6).x*.2;
-        vec3 grass=mix(vec3(.50,.66,.38),vec3(.30,.50,.30),smoothstep(.35,.68,g));
-        vec3 sand=mix(vec3(.98,.94,.82),vec3(.93,.87,.72),nd(p/6.).x*uNear);
-        vec3 c=mix(sand,grass,smoothstep(4.5,8.,h+(g-.5)*7.));
-        float cliff=smoothstep(.80,.70,n.y)*smoothstep(3.,8.,h);
-        c=mix(c,mix(vec3(.62,.60,.56),vec3(.77,.75,.70),nd(p/3.).x),cliff);
-        c=mix(vec3(.80,.74,.59),c,smoothstep(-.4,1.4,h));
-        float l=clamp(dot(n,uSun)*1.25+.12,.35,1.25);
-        c*=l;
-        c=mix(c,vec3(.925,.915,.875)*(.9+.12*l),uChart);
-        gl_FragColor=vec4(toLinear(c),1.);
-      }`,
-  });
+function ground(terrain, x, z) {
+  const h = terrain.height(x, z); if (h < 5) return h;
+  const a = 1 - Math.abs(noise(x / 235 + 5, z / 235) * 2 - 1), b = 1 - Math.abs(noise(x / 88, z / 88 + 8) * 2 - 1), c = noise(x / 34, z / 34 + 30);
+  return h + smoothstep(5, 50, h) * ((a * a - 0.4) * 44 + (b * b - 0.35) * 20 + (c - 0.5) * 8);
+}
+/** Two octaves of noise, bent and turned against each other so no grid shows. @param {number} x @param {number} z @param {number} size @param {number} seed */
+const patches = (x, z, size, seed) => { const a = noise(x / size + seed, z / size) * size * 0.9, u = (x * 0.8 + z * 0.6 + a) / size, v = (z * 0.8 - x * 0.6 - a) / size; return noise(u + 60, v + seed) * 0.58 + noise(u * 2.9 - v * 0.9 + 7, v * 2.9 + u * 0.9 + seed) * 0.42; };
+/** Forest cover 0..1. @param {number} x @param {number} z @param {number} h @param {number} slope */
+const cover = (x, z, h, slope) => smoothstep(0.38, 0.5, patches(x, z, 170, 3)) * smoothstep(6.5, 10, h) * (1 - smoothstep(0.75, 1.2, slope));
+/** Bare granite 0..1: headlands along the shore and anything steep. @param {number} x @param {number} z @param {number} h @param {number} slope */
+const granite = (x, z, h, slope) => Math.max(smoothstep(0.60, 0.69, patches(x, z, 210, 21)) * smoothstep(30, 10, h), smoothstep(0.8, 1.25, slope));
 
-  /** Merge islands whose footprints touch. @type {{ x0: number, z0: number, x1: number, z1: number }[]} */
-  const boxes = [];
-  for (const i of terrain.islands) {
-    const r = i.r * 1.55 + 160; let b = { x0: i.x - r, z0: i.z - r, x1: i.x + r, z1: i.z + r };
-    for (let k = boxes.length - 1; k >= 0; k--) {
-      const o = boxes[k];
-      if (o.x0 < b.x1 && o.x1 > b.x0 && o.z0 < b.z1 && o.z1 > b.z0) { b = { x0: Math.min(b.x0, o.x0), z0: Math.min(b.z0, o.z0), x1: Math.max(b.x1, o.x1), z1: Math.max(b.z1, o.z1) }; boxes.splice(k, 1); k = boxes.length; }
+/** Light on land: sun, its shadow, cool sky. `l` is for the chart. */
+const LIGHT = /* glsl */ `
+  vec3 lit(vec3 c,vec3 n,float ao,float shadow){ float s=max(dot(n,uSun),0.)*shadow; c*=vec3(.47,.52,.58)*(.55+.45*n.y)*ao+vec3(.86,.80,.70)*s*(1.22-.3*s)*(.35+.65*ao); return c/max(1.,max(c.r,max(c.g,c.b))*1.03); } // stays below the glow threshold, so bright slopes keep their colour`;
+const SHADOW_IN = '#include <common>\n#include <bsdfs>\n#include <lights_pars_begin>\n#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>';
+
+/** @param {Record<string, THREE.IUniform>} own @param {string} vertexShader @param {string} fragmentShader @param {THREE.ShaderMaterialParameters} [more] */
+const litMaterial = (own, vertexShader, fragmentShader, more) => new THREE.ShaderMaterial({ uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...own }, vertexShader, fragmentShader, lights: true, shadowSide: THREE.DoubleSide, ...more });
+
+/** Plants and stones: position and size, then turn, height, hue and shade. */
+const PLACE = /* glsl */ `
+  attribute vec4 iPos,iVar,aInfo; uniform float uT; varying float vGust; ${NOISE} ${WIND}
+  vec3 turned(vec3 v){ float c=cos(iVar.x), s=sin(iVar.x); return vec3(c*v.x+s*v.z,v.y,c*v.z-s*v.x); }
+  /** The whole plant leans with each gust and swings back, and its outer leaves shiver. */
+  vec3 placed(vec3 q){
+    vec3 w=turned(q*vec3(1.,iVar.y,1.)); vGust=uSway>0.?gust(iPos.xz,uT):0.;
+    if(uSway>0.){
+      float a=iVar.x*3.+iPos.x*.21, up=q.y*q.y*uSway, out1=length(q.xz);
+      w.xz+=up*(WIND*(vGust*1.1+(.22+.36*vGust)*sin(uT*1.9+a))+vec2(-WIND.y,WIND.x)*(.12+.2*vGust)*sin(uT*1.35+a*1.7));
+      w+=vec3(.5,.9,-.4)*sin(uT*(4.2+aInfo.x)+dot(q,vec3(7.,5.,9.))+a)*out1*(.018+.045*vGust);
     }
-    boxes.push(b);
-  }
+    return w*iPos.w+iPos.xyz;
+  }`;
 
-  const rand = rng(77);
-  /** @type {[number, number, number, number][]} */
-  const trees = [];
-  /** @type {[number, number, number, number][]} */
-  const rocks = [];
-  for (const b of boxes) {
-    const cell = 13, nx = Math.ceil((b.x1 - b.x0) / cell), nz = Math.ceil((b.z1 - b.z0) / cell), W = nx + 1;
-    const hs = new Float32Array(W * (nz + 1));
-    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) hs[j * W + i] = terrain.height(b.x0 + i * cell, b.z0 + j * cell);
-    const at = (/** @type {number} */ i, /** @type {number} */ j) => hs[Math.min(nz, Math.max(0, j)) * W + Math.min(nx, Math.max(0, i))];
-    /** @type {number[]} */
-    const pos = [], index = [];
-    /** @type {number[]} */
-    const nor = [];
-    const ids = new Int32Array(hs.length).fill(-1);
-    const vert = (/** @type {number} */ i, /** @type {number} */ j) => {
-      const k = j * W + i;
-      if (ids[k] < 0) {
-        ids[k] = pos.length / 3; pos.push(b.x0 + i * cell, Math.max(hs[k], -9), b.z0 + j * cell);
-        const n = new THREE.Vector3(at(i - 1, j) - at(i + 1, j), 2 * cell, at(i, j - 1) - at(i, j + 1)).normalize(); nor.push(n.x, n.y, n.z);
-      }
-      return ids[k];
-    };
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-      if (Math.max(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)) < -0.5) continue;
-      const A = vert(i, j), B = vert(i + 1, j), C = vert(i, j + 1), D = vert(i + 1, j + 1);
-      index.push(A, C, B, B, C, D);
-      const h = at(i, j), slope = Math.hypot(at(i + 1, j) - h, at(i, j + 1) - h) / cell, x = b.x0 + (i + rand()) * cell, z = b.z0 + (j + rand()) * cell;
-      if (h > 7 && slope < 0.55 && noise(x / 75, z / 75) > 0.42 && rand() < 0.8) trees.push([x, terrain.height(x, z), z, 3.4 + rand() ** 2 * 6]);
-      else if (h > 0.5 && h < 6 && noise(x / 90 + 30, z / 90) > 0.68 && rand() < 0.4) rocks.push([x, terrain.height(x, z), z, 2 + rand() * 6]);
-    }
-    if (!index.length) continue;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(index);
-    group.add(new THREE.Mesh(g, material));
-  }
+/**
+ * Islands: ground, forest, palms, shrubs and boulders. Everything is cut into tiles, so the
+ * graphics card only sees what the camera sees.
+ * @param {Terrain} terrain @param {THREE.Texture} heights
+ */
+export function createIslands(terrain, heights) {
+  const group = new THREE.Group(), sun = new THREE.Vector3(...SUN).normalize();
+  const shared = { tNoise: noiseMap, tLeaf: leafMap, tHeight: { value: heights }, uSize: { value: terrain.size }, uSun: { value: sun }, uChart: { value: 0 }, uPx: { value: 1 }, uT: { value: 0 } };
 
-  /** @param {[number, number, number, number][]} list @param {THREE.BufferGeometry} geo @param {number[]} colors @param {number} squash */
-  const scatter = (list, geo, colors, squash) => {
-    const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), list.length), o = new THREE.Object3D(), c = new THREE.Color();
-    list.forEach(([x, y, z, s], i) => {
-      o.position.set(x, y + s * 0.35, z); o.rotation.set(rand() * 0.5, rand() * 6, rand() * 0.5); o.scale.set(s, s * squash, s * (0.8 + rand() * 0.4)); o.updateMatrix(); m.setMatrixAt(i, o.matrix);
-      m.setColorAt(i, c.set(colors[Math.floor(rand() * colors.length)]).offsetHSL(0, 0, (rand() - 0.5) * 0.05));
-    });
-    m.castShadow = m.receiveShadow = true; group.add(m);
-    return m;
+  const land = litMaterial(shared, /* glsl */ `
+    #include <common>
+    #include <shadowmap_pars_vertex>
+    attribute vec2 aMix; varying vec3 vP,vN; varying vec2 vMix;
+    void main(){ vP=position; vN=normal; vMix=aMix; vec4 worldPosition=vec4(position,1.), mvPosition=viewMatrix*worldPosition; vec3 transformedNormal=mat3(viewMatrix)*normal;
+      #include <shadowmap_vertex>
+      gl_Position=projectionMatrix*mvPosition; }`, /* glsl */ `
+    ${SHADOW_IN}
+    varying vec3 vP,vN; varying vec2 vMix; uniform float uChart,uPx,uT; uniform vec3 uSun; ${NOISE} ${BED} ${CLOUDS} ${WIND} ${LIGHT}
+    void main(){
+      vec2 p=vP.xz; float hb=bed(p);
+      // The beach ends where the water is this second: waves run up the sand and slide back.
+      float tide=(.35+.42*sin(uT*.62+nd(p/70.).x*11.)+.5*(nd(p/11.).x-.5))*(1.-uChart); if(hb<tide) discard;
+      const mat2 R=mat2(.8,.6,-.6,.8), B=mat2(.8,-.6,.6,.8);
+      vec3 n1=nd(p/27.), n2=nd(R*p/9.), n3=nd(p/3.3), n4=nd(R*p/1.2);
+      float wide=nd(p/150.+4.).x, rock=smoothstep(.34,.62,vMix.y+(n2.x-.5)*.55+(n3.x-.5)*.25);
+
+      // Finer relief than the mesh carries; stone is rougher than soil.
+      vec2 g=n1.yz/27.*mix(1.6,4.5,rock)+B*n2.yz/9.*mix(.8,3.,rock)+n3.yz/3.3*mix(.22,.9,rock)+B*n4.yz/1.2*mix(.05,.16,rock);
+      float green=smoothstep(4.8,8.4,hb+(n2.x-.5)*5.+(n3.x-.5)*2.); g*=mix(.45,1.,max(green,rock));
+      vec3 N=normalize(vec3(vN.x/vN.y-g.x,1.,vN.z/vN.y-g.y));
+
+      vec3 sand=mix(vec3(.93,.88,.76),vec3(.86,.79,.64),n1.x*.5+n3.x*.5)*(.95+.1*n4.x);
+      sand=mix(sand,vec3(.55,.49,.38),smoothstep(.62,.74,n4.x*.6+n3.x*.4)*smoothstep(1.4,2.2,hb)*smoothstep(3.6,2.4,hb)*.7); // line of weed left by the tide
+      sand*=mix(vec3(1.),vec3(.70,.68,.66),smoothstep(tide+1.3,tide+.2,hb));
+      vec3 grass=mix(vec3(.39,.58,.24),vec3(.28,.49,.20),smoothstep(.3,.7,n1.x)); grass=mix(grass,vec3(.55,.60,.31),smoothstep(.52,.72,wide*.6+n2.x*.4)*.6);
+      grass=mix(grass,vec3(.58,.52,.36),smoothstep(.64,.76,n2.x*.5+n3.x*.5)*.4); grass*=(.80+.4*n3.x*.6+.4*n4.x*.4)*(.94+.15*gust(p,uT));
+      vec2 k=p+(n2.yz+n1.yz)*2.2; float crack=smoothstep(.026,.0,abs(nd(R*k/19.).x-.5))*smoothstep(.40,.56,nd(k/13.+6.).x)+smoothstep(.05,.0,abs(nd(k/6.3+3.).x-.52))*.7*smoothstep(.48,.62,n1.x);
+      vec3 stone=mix(vec3(.60,.575,.535),vec3(.84,.81,.755),n2.x*.45+n4.x*.35+n3.x*.2); stone*=1.-min(crack,1.)*.36; stone*=mix(1.,.74,smoothstep(tide+3.,tide+.8,hb));
+      vec3 c=mix(sand,grass,green); c=mix(c,vec3(.225,.42,.17)*(.8+.5*n3.x),vMix.x*green*.88); c=mix(c,stone,rock);
+
+      float shade=getShadowMask(), ao=1.-.18*vMix.x*green-.12*crack*rock; c=lit(c,N,ao,shade);
+      c=mix(c,vec3(.95,.98,1.),smoothstep(tide+.22,tide+.02,hb+(n3.x-.5)*.35)*.8);
+      float lh=log2(uPx*1000.)/3.3219281; c*=1.-.16*clouds(p,uT)*smoothstep(2.9,3.5,lh)*(1.-uChart);
+      float flat1=clamp(dot(normalize(vN),uSun)*1.25+.12,.35,1.25); c=mix(c,vec3(.925,.915,.875)*(.9+.12*flat1),uChart);
+      gl_FragColor=vec4(toLinear(c),1.);
+    }`);
+
+  const PLANT_VERTEX = /* glsl */ `
+    #include <common>
+    #include <shadowmap_pars_vertex>
+    varying vec3 vN,vL; varying vec4 vVar,vInfo; ${PLACE}
+    void main(){ vec3 w=placed(position); vL=turned(position)*iPos.w+iPos.xyz*vec3(1.,0.,1.); vN=turned(normal); vVar=iVar; vInfo=aInfo; vec4 worldPosition=vec4(w,1.), mvPosition=viewMatrix*worldPosition; vec3 transformedNormal=mat3(viewMatrix)*vN;
+      #include <shadowmap_vertex>
+      gl_Position=projectionMatrix*mvPosition; }`;
+  const depth = (/** @type {number} */ sway) => new THREE.ShaderMaterial({ uniforms: { uT: shared.uT, tNoise: noiseMap, tLeaf: leafMap }, defines: { uSway: sway.toFixed(3) }, vertexShader: `varying vec4 vInfo; ${PLACE} void main(){ vInfo=aInfo; gl_Position=projectionMatrix*viewMatrix*vec4(placed(position),1.); }`, fragmentShader: 'varying vec4 vInfo; uniform sampler2D tLeaf; void main(){ if(vInfo.y>1.5&&texture2D(tLeaf,vInfo.zw).a<.5) discard; gl_FragColor=vec4(1.); }' });
+  const leaves = litMaterial(shared, PLANT_VERTEX, /* glsl */ `
+    ${SHADOW_IN}
+    varying vec3 vN,vL; varying vec4 vVar,vInfo; varying float vGust; uniform float uChart,uPx,uT; uniform vec3 uSun; uniform sampler2D tLeaf; ${NOISE} ${CLOUDS} ${LIGHT}
+    void main(){
+      bool spray=vInfo.y>1.5; vec4 leaf=texture2D(tLeaf,vInfo.zw); float cut=1.;
+      if(spray){ cut=clamp((leaf.a-.5)/max(fwidth(leaf.a),.02)+.5,0.,1.); if(cut<.1) discard; }
+      vec2 q=vL.xz+vL.y*vec2(.6,.35); vec3 a=nd(q/2.1), b=nd(q.yx/.8+7.), N=normalize(vN);
+      if(spray) N=normalize(N+vec3(leaf.g-.5,0.,leaf.b-.5)*.9); else N=normalize(N*(gl_FrontFacing||N.y>.3?1.:-1.)-vec3(a.y,0.,a.z)*.20-vec3(b.z,0.,b.y)*.13);
+      // Hue runs from deep green to a sunny yellow-green; tips are lighter than the inside.
+      vec3 deep=mix(vec3(.135,.300,.130),vec3(.225,.350,.120),vVar.z), tip=mix(vec3(.310,.575,.235),vec3(.530,.675,.235),vVar.z);
+      float lh=log2(uPx*1000.)/3.3219281, open=spray?vInfo.x*(.35+.95*leaf.r):mix(vInfo.x*(.72+.38*a.x+.22*(b.x-.5)),.66,smoothstep(3.15,3.6,lh)*.8); vec3 c=mix(deep,tip,smoothstep(.35,1.,open))*vVar.w; if(vInfo.y>.5&&!spray) c=vec3(.50,.43,.34); c*=.90+.22*vGust; // leaves turn their pale side up as a gust passes
+      float shade=getShadowMask(); c=lit(c,N,mix(.60,1.,min(open,1.)),shade);
+      c+=tip*.14*shade*max(dot(-N,uSun),0.); // light through the leaves
+      c*=1.-.16*clouds(vL.xz,uT)*smoothstep(2.9,3.5,lh);
+      gl_FragColor=vec4(toLinear(c),cut);
+    }`, { defines: { uSway: '0.130' }, side: THREE.DoubleSide, alphaToCoverage: true });
+  const stones = litMaterial(shared, PLANT_VERTEX, /* glsl */ `
+    ${SHADOW_IN}
+    varying vec3 vN,vL; varying vec4 vVar,vInfo; uniform float uChart,uPx,uT; uniform vec3 uSun; ${NOISE} ${LIGHT}
+    void main(){
+      vec2 q=vL.xz+vL.y*vec2(.7,-.4); vec3 a=nd(q/3.4), b=nd(q.yx/1.1+3.); vec3 f=normalize(cross(dFdx(vL),dFdy(vL))); f*=sign(f.y+1e-4);
+      vec3 N=normalize(mix(normalize(vN),f,.55)-vec3(a.y,0.,a.z)*.12-vec3(b.z,0.,b.y)*.10);
+      vec3 c=mix(vec3(.62,.595,.555),vec3(.87,.84,.785),a.x*.55+b.x*.45)*vVar.w; c*=1.-smoothstep(.07,.0,abs(a.x-.52))*.35; c=mix(c,vec3(.62,.55,.43),vVar.z*.25);
+      c*=mix(.55,1.,smoothstep(.2,2.6,vL.y+iY)); c=lit(c,N,mix(.45,1.,vInfo.x),getShadowMask()); gl_FragColor=vec4(toLinear(c),1.);
+    }`.replace('varying vec3 vN,vL;', 'varying vec3 vN,vL; varying float iY;'), { defines: { uSway: '0.' } });
+  stones.vertexShader = stones.vertexShader.replace('varying vec3 vN,vL;', 'varying vec3 vN,vL; varying float iY;').replace('vVar=iVar;', 'vVar=iVar; iY=iPos.y;');
+
+  const leafDepth = depth(0.13), stoneDepth = depth(0);
+  const KINDS = { tree1: { shape: tree(3, 1.25), leaf: true }, tree2: { shape: tree(8, 1.35), leaf: true }, palm: { shape: palm(5), leaf: true }, shrub: { shape: tree(21, 0), leaf: true }, rock: { shape: boulder(4), leaf: false } };
+  /** @typedef {keyof typeof KINDS} Kind */
+  /** @type {{ mesh: THREE.Mesh, kind: Kind, geometry: THREE.InstancedBufferGeometry, ranges: Shape['ranges'] }[]} */
+  const plants = [];
+  /** @type {{ geometry: THREE.BufferGeometry, ranges: Shape['ranges'] }[]} */
+  const tiles = [];
+  let level = 0;
+  /** @param {THREE.InstancedBufferGeometry} g @param {Shape['ranges']} r @param {Kind} kind @param {number} l */
+  const range = (g, r, kind, l) => { const [start, count] = r[Math.min(2, l + (kind === 'shrub' ? 1 : 0))]; g.setDrawRange(start, count); };
+  /** @param {Kind} kind @param {number[]} data @param {THREE.Sphere} sphere */
+  const plant = (kind, data, sphere) => {
+    if (!data.length) return; const { shape, leaf } = KINDS[kind], g = new THREE.InstancedBufferGeometry(), b = new THREE.InstancedInterleavedBuffer(new Float32Array(data), 8);
+    g.index = shape.geometry.index; for (const k of ['position', 'normal', 'aInfo']) g.setAttribute(k, shape.geometry.attributes[k]);
+    g.setAttribute('iPos', new THREE.InterleavedBufferAttribute(b, 4, 0)); g.setAttribute('iVar', new THREE.InterleavedBufferAttribute(b, 4, 4)); g.instanceCount = data.length / 8; g.boundingSphere = sphere; range(g, shape.ranges, kind, 0);
+    const m = new THREE.Mesh(g, leaf ? leaves : stones); m.customDepthMaterial = leaf ? leafDepth : stoneDepth; m.castShadow = m.receiveShadow = true;
+    // Shadows are soft, so a coarser shape casts the same one.
+    m.onBeforeShadow = () => range(g, shape.ranges, kind, level + 1); m.onAfterShadow = () => range(g, shape.ranges, kind, level);
+    group.add(m); plants.push({ mesh: m, kind, geometry: g, ranges: shape.ranges });
   };
-  const detail = [scatter(trees, new THREE.IcosahedronGeometry(1, 1), [0x4f8a47, 0x5c9a4e, 0x3f7a42, 0x6fa757, 0x7db35e], 0.72), scatter(rocks, new THREE.DodecahedronGeometry(1, 0), [0xb7b2a6, 0xa29d92, 0xc9c4b6], 0.7)];
-  return { group, uniforms, detail };
+
+  const drift = createDrift(shared); group.add(drift.group);
+  const rand = rng(77), half = terrain.size / 2, W = N + 3;
+  for (let tz = -half; tz < half; tz += TILE) for (let tx = -half; tx < half; tx += TILE) {
+    if (!terrain.islands.some((i) => Math.hypot(clamp(i.x, tx, tx + TILE) - i.x, clamp(i.z, tz, tz + TILE) - i.z) < i.r * 1.7 + 260)) continue;
+    // Look first, on a coarse grid; most tiles near an island are still open water.
+    let any = false; for (let j = 0; j <= 16 && !any; j++) for (let i = 0; i <= 16; i++) if (terrain.height(tx + i * 50, tz + j * 50) > -8) { any = true; break; }
+    if (!any) continue;
+    const hs = new Float32Array(W * W), at = (/** @type {number} */ i, /** @type {number} */ j) => hs[(j + 1) * W + i + 1];
+    for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) hs[j * W + i] = ground(terrain, tx + (i - 1) * CELL, tz + (j - 1) * CELL);
+    /** @type {number[]} */
+    const pos = [], /** @type {number[]} */ nor = [], /** @type {number[]} */ mix = [], /** @type {number[]} */ index = [], ids = new Int32Array((N + 1) * (N + 1)).fill(-1); let top = 0;
+    const vert = (/** @type {number} */ i, /** @type {number} */ j) => {
+      const k = j * (N + 1) + i; if (ids[k] >= 0) return ids[k];
+      const x = tx + i * CELL, z = tz + j * CELL, h = at(i, j), gx = (at(i + 1, j) - at(i - 1, j)) / (2 * CELL), gz = (at(i, j + 1) - at(i, j - 1)) / (2 * CELL), s = Math.hypot(gx, gz), l = Math.hypot(s, 1);
+      // Never below the water: the shader cuts the coast along the exact contour.
+      pos.push(x, Math.max(h, 0.35), z); nor.push(-gx / l, 1 / l, -gz / l); mix.push(cover(x, z, h, s), granite(x, z, h, s)); top = Math.max(top, h); return (ids[k] = pos.length / 3 - 1);
+    };
+    /** @type {Shape['ranges']} */
+    const ranges = [];
+    for (const s of [1, 2, 4]) {
+      const start = index.length;
+      for (let j = 0; j < N; j += s) for (let i = 0; i < N; i += s) {
+        let high = -9; for (let b = 0; b <= s; b++) for (let a = 0; a <= s; a++) high = Math.max(high, at(i + a, j + b)); if (high < -2.5) continue;
+        const A = vert(i, j), B = vert(i + s, j), C = vert(i, j + s), D = vert(i + s, j + s); index.push(A, C, B, B, C, D);
+      }
+      ranges.push([start, index.length - start]);
+    }
+
+    /** @type {Record<Kind, number[]>} */
+    const grown = { tree1: [], tree2: [], palm: [], shrub: [], rock: [] }, /** @type {number[]} */ loose = [];
+    const put = (/** @type {Kind} */ kind, /** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z, /** @type {number} */ size, /** @type {number} */ tall, /** @type {number} */ hue, /** @type {number} */ tone) => { grown[kind].push(x, y, z, size, rand() * TAU, tall, clamp(hue, 0, 1), tone); };
+    const step = 12.5;
+    for (let z = tz; z < tz + TILE; z += step) for (let x = tx; x < tx + TILE; x += step) {
+      const px = x + (0.1 + rand() * 0.8) * step, pz = z + (0.1 + rand() * 0.8) * step, h0 = terrain.height(px, pz); if (h0 < -5) continue;
+      const h = ground(terrain, px, pz), s = Math.hypot(ground(terrain, px + 5, pz) - h, ground(terrain, px, pz + 5) - h) / 5, wood = cover(px, pz, h0, s), stone = granite(px, pz, h0, s), dry = noise(px / 260, pz / 260 + 44);
+      if (stone > 0.4 && h0 < 26 && rand() < 0.3 * stone) {
+        // A big one with smaller ones broken off around it.
+        const size = 2.2 + rand() ** 3 * 9; put('rock', px, h - size * 0.25, pz, size, 0.7 + rand() * 0.5, rand(), 0.86 + rand() * 0.22);
+        for (let i = 0; i < 3; i++) if (rand() < 0.6) { const a = rand() * TAU, d = size * (0.8 + rand() * 0.9), qx = px + Math.cos(a) * d, qz = pz + Math.sin(a) * d, m = size * (0.2 + rand() * 0.35); put('rock', qx, ground(terrain, qx, qz) - m * 0.25, qz, m, 0.7 + rand() * 0.4, rand(), 0.82 + rand() * 0.25); }
+        continue;
+      }
+      if (h0 < 3) continue;
+      if (wood > 0.3 && rand() < wood * 0.95 * (1 - stone)) { const size = 6.9 + rand() * 1.2; put(rand() < 0.5 ? 'tree1' : 'tree2', px, h - 0.3, pz, size, 0.92 + rand() * 0.18, dry * 0.7 + (rand() - 0.45) * 0.75, 0.86 + rand() * 0.26); if (rand() < 0.85) loose.push(px, h + size * 1.2, pz, size, rand(), rand(), rand(), rand()); continue; }
+      const grove = smoothstep(0.42, 0.62, noise(px / 85 + 17, pz / 85));
+      if (h0 < 13 && rand() < 0.34 * grove * (1 - stone)) { const size = 5.8 + rand() * 1.2; put('palm', px, h - 0.2, pz, size, 0.8 + rand() * 0.5, 0.35 + rand() * 0.6, 0.98 + rand() * 0.2); }
+      else if (h0 > 5 && rand() < 0.4 * (1 - stone * 0.7)) { const size = 1.8 + rand() ** 2 * 1.8; put('shrub', px, h + size * 0.15, pz, size, 0.7 + rand() * 0.4, 0.2 + dry * 0.8 + (rand() - 0.5) * 0.4, 1.05 + rand() * 0.25); }
+    }
+    const sphere = new THREE.Sphere(new THREE.Vector3(tx + TILE / 2, top / 2, tz + TILE / 2), Math.hypot(TILE / 2, TILE / 2, top / 2) + 20);
+    if (index.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('aMix', new THREE.Float32BufferAttribute(mix, 2)); g.setIndex(index); g.boundingSphere = sphere;
+      g.setDrawRange(...ranges[0]); const m = new THREE.Mesh(g, land); m.castShadow = m.receiveShadow = true; group.add(m); tiles.push({ geometry: g, ranges });
+    }
+    for (const kind of /** @type {Kind[]} */ (Object.keys(grown))) plant(kind, grown[kind], sphere);
+    drift.add(loose, sphere);
+  }
+
+  /** @param {number} H view height @param {number} px world metres per pixel @param {number} time @param {number} chart 0..1 */
+  const update = (H, px, time, chart) => {
+    shared.uChart.value = chart; shared.uPx.value = px; shared.uT.value = time;
+    const seen = Math.sqrt(H * px * 1000), l = H >= LEVELS[2] ? 3 : seen < LEVELS[0] ? 0 : seen < LEVELS[1] ? 1 : 2, // dense screens keep the detail longer
+      shown = l < 3, shrubs = H < SHRUBS;
+    for (const p of plants) { p.mesh.visible = shown && (shrubs || p.kind !== 'shrub'); if (l !== level) range(p.geometry, p.ranges, p.kind, l); }
+    if (l !== level) for (const t of tiles) t.geometry.setDrawRange(...t.ranges[Math.log2(STRIDE[l])]);
+    drift.update(H); level = l;
+  };
+  return { group, update };
 }

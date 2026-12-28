@@ -34,12 +34,13 @@ import { dropBuoy, fireGun, fireMissile, fireTorpedo, steerTorpedo, stepWeapons,
  * @property {number} torpedoes
  * @property {number} missiles
  * @property {number} sams
+ * @property {{ target: Weapon | null, ready: number }[]} turrets
  * @property {number} buoys
  * @property {Vec2[]} path
  * @property {number} pathV              Bumped when the course changes, so snapshots can skip it.
  * @property {{ x: number, z: number, contact: string | null, spread: number } | null} gun
  * @property {number} astern             Seconds left of backing off a shoal.
- * @property {Record<'gun' | 'missile' | 'sam' | 'ciws' | 'ping' | 'decoy' | 'buoy' | Station, number>} cd
+ * @property {Record<'gun' | 'missile' | 'sam' | 'ping' | 'decoy' | 'buoy' | Station, number>} cd
  * @property {Record<Station, number>} crew  Level of each crew station.
  * @property {Record<Exclude<Station, 'follow'>, boolean>} duty  Stations told to work on their own.
  * @property {number | null} leader     Vessel it follows.
@@ -81,8 +82,8 @@ export class World {
       this.units.push({
         id: this.nextId++, side, cls: s.cls, spec, name: s.name, x: s.x, z: s.z, h: s.h, v: 0,
         depth: s.depth ?? 0, depthOrder: s.depth ?? 0, hp: spec.hp, level: 2, radar: spec.radar > 0 && side === 'blue', posture: 'defend',
-        tubes: Array(spec.tubes).fill(1), torpedoes: spec.torpedoes, missiles: spec.missiles, sams: spec.sams, buoys: spec.buoys,
-        path: [], pathV: 0, gun: null, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ciws: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0 },
+        tubes: Array(spec.tubes).fill(1), torpedoes: spec.torpedoes, missiles: spec.missiles, sams: spec.sams, turrets: spec.turrets.map(() => ({ target: null, ready: 0 })), buoys: spec.buoys,
+        path: [], pathV: 0, gun: null, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0 },
         crew: { ...spec.crew, ...s.crew }, duty: { attack: false, sonar: false, dodge: (s.crew?.dodge ?? spec.crew.dodge) > 0 }, leader: null, slot: null, dodge: null, alert: -1,
         ai: s.patrol ? { patrol: s.patrol, leg: 0, next: 0, evade: 0, strike: 20 } : { patrol: [], leg: 0, next: 0, evade: 0, strike: 20 },
       });
@@ -98,10 +99,10 @@ export class World {
   tell(side, ev) { this.outbox[side].push(ev); }
   /** @param {Side} side @param {string} text @param {'info' | 'good' | 'warn'} [level] @param {Vec2} [at] */
   log(side, text, level = 'info', at) { this.tell(side, { type: 'log', text, level, x: at?.x, z: at?.z }); }
-  /** Sends an effect to every side that has something close enough to see it. @param {GameEvent & Vec2} ev @param {Side} [always] */
+  /** Sends an effect to every side that has something close enough to see it, with no land in between. @param {GameEvent & Vec2} ev @param {Side} [always] */
   show(ev, always) {
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) {
-      if (side === always || this.units.some((u) => u.side === side && dist(u, ev) < 5200)
+      if (side === always || this.units.some((u) => u.side === side && dist(u, ev) < 5200 && !(ev.type === 'ping' ? this.terrain.muffled(u, ev) : this.terrain.blocked(u, ev, 'y' in ev ? ev.y : 0)))
         || this.weapons.some((w) => w.side === side && dist(w, ev) < (w.kind === 'buoy' ? 2200 : 1100))) this.tell(side, ev);
     }
   }

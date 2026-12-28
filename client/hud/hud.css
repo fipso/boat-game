@@ -80,7 +80,7 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .modes svg { width: 18px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .fishwrap { position: relative; } #hud .fishwrap .arm { width: 178px; }
 
-.guard { width: 172px; } .guard .cells { margin: 5px 0 6px; } .posture { margin-top: auto; grid-template-columns: 1fr 1fr; height: 26px; } .posture .lever { width: calc(50% - 4px); }
+.guard { width: 172px; } .guard .cells { margin: 7px 0 6px; display: flex; align-items: center; gap: 14px; } .turrets path { fill: currentColor; transition: fill .3s; } .turrets path.firing { fill: var(--alarm); transition: none; } .posture { margin-top: auto; grid-template-columns: 1fr 1fr; height: 26px; } .posture .lever { width: calc(50% - 4px); }
 .sense { width: 112px; gap: 6px; } .stock svg { margin: auto 0; fill: currentColor; } .stock .empty { opacity: .16; } .stock p { margin: 0; font-size: 12px; } #hud .sense button.switch { display: flex; justify-content: space-between; align-items: center; height: 24px; }
 .rocker { position: relative; width: 38px; height: 18px; background: #b4c0c5; box-shadow: inset 0 1px 3px rgb(23 36 44 / .5); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); } .rocker::after { content: ''; position: absolute; top: 2px; bottom: 2px; left: 2px; width: 16px; background: var(--ink-2); transition: transform .16s, background .16s; } .on > .rocker { background: var(--aqua); } .on > .rocker::after { transform: translateX(18px); background: #fff; }
 #hud .ping { position: relative; margin-top: auto; height: 46px; display: flex; align-items: center; gap: 9px; } .ping svg { width: 44px; height: 44px; flex: none; } .ping circle { fill: none; stroke: var(--ink); } .ping .core { fill: var(--ink); stroke: none; } .ping .cool { stroke: var(--aqua); stroke-width: 3; transform: rotate(-90deg); transform-origin: 22px 22px; } #hud .ping:hover .core { fill: var(--aqua); } #hud .ping:disabled .core { fill: var(--ink-2); }
@@ -116,10 +116,14 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 /* paused */
 .paused { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); font-size: 15px; font-weight: 700; display: none; }
 
+/* F3: how fast it runs */
+.perf { position: fixed; left: 34px; top: 160px; z-index: 5; margin: 0; padding: 10px 14px; max-width: 46ch; white-space: pre-wrap; font: 400 12px/1.5 B612, sans-serif; font-variant-numeric: tabular-nums; color: #fff; background: rgb(4 34 54 / .82); pointer-events: none; }
+
 /* sheets: title, controls, result */
 .sheet { position: absolute; inset: 0; display: none; pointer-events: auto; } .sheet.open { display: grid; }
 .title { align-content: end; padding: 0 0 9vh 7vw; background: linear-gradient(90deg, rgb(4 44 70 / .62), rgb(4 44 70 / 0) 62%); }
 .title h1 { margin: 0; font-size: clamp(56px, 9.5vw, 148px); line-height: .92; letter-spacing: -.045em; font-weight: 700; } .title .lead { margin: 26px 0 0; max-width: 46ch; font-size: 16px; line-height: 1.5; } .title .lead b { display: block; font-size: 19px; margin-bottom: 4px; }
+.title .warn { margin: 18px 0 0; padding: 10px 14px; max-width: 52ch; line-height: 1.5; background: rgb(228 71 43 / .85); }
 .row { display: flex; gap: 10px; margin-top: 28px; }
 #hud .go { height: 52px; padding: 0 30px; font-size: 16px; font-weight: 700; color: var(--ink); background: linear-gradient(#fff, var(--plate)); clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); text-shadow: none; transition: transform .12s; } #hud .go:hover { transform: translateY(-2px); } #hud .go:active { transform: translateY(1px); } #hud .go.alt { background: rgb(255 255 255 / .2); color: #fff; font-weight: 400; } #hud .go:disabled { opacity: .6; transform: none; }
 .card { place-content: safe center; overflow: auto; background: rgb(4 44 70 / .42); } .card > div { width: min(760px, 92vw); padding: 34px 40px 36px; background: linear-gradient(var(--plate-hi), var(--plate)); clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px); } .card h2 { margin: 0 0 18px; font-size: 30px; letter-spacing: -.02em; } .card p { margin: 0 0 6px; font-size: 15px; line-height: 1.5; }

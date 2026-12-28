@@ -83,8 +83,9 @@ function hull(L, B, o) {
 function gunMount(y, s) {
   return mergeGeometries([block(0, y, 0, 7 * s, 3.4 * s, 5.4 * s, PALE, { fore: 2.4 * s, aft: 0.7 * s, side: 1.1 * s }), paint(new THREE.CylinderGeometry(0.32 * s, 0.4 * s, 10 * s, 6).rotateZ(-Math.PI / 2).translate(7 * s, y + 2 * s, 0), DARK)]);
 }
-/** @param {number} x @param {number} y */
-const ciws = (x, y) => [post(x, y, 0, 1.5, 1.3, 1.6, HAZE), block(x, y + 1.6, 0, 2.4, 1.6, 2.2, WHITE), dome(x, y + 4, 0, 1.25), paint(new THREE.CylinderGeometry(0.28, 0.28, 3.4, 6).rotateZ(-Math.PI / 2).translate(x + 2.4, y + 2.4, 0), DARK)];
+/** Close-in turrets, where the rules place them. Those at the side point outwards. @param {UnitClass} cls */
+const turrets = (cls) => UNITS[cls].turrets.flatMap(([x, z, y]) => [post(0, 0, 0, 1.5, 1.3, 1.6, HAZE), block(0, 1.6, 0, 2.4, 1.6, 2.2, WHITE), dome(0, 4, 0, 1.25), paint(new THREE.CylinderGeometry(0.28, 0.28, 3.4, 6).rotateZ(-Math.PI / 2).translate(2.4, 2.4, 0), DARK)]
+  .map((g) => g.rotateY(z ? -Math.sign(z) * Math.PI / 2 : x < -10 ? Math.PI : 0).translate(x, y, z)));
 /** Deck edge rails and boats, small things that sell the scale. @param {number} x @param {number} y @param {number} z */
 const boat = (x, y, z) => block(x, y, z, 7, 1.4, 2.2, 0xd8765a, { fore: 2, side: 0.4 });
 
@@ -96,13 +97,13 @@ function destroyer() {
   return {
     sub: false, gunAt: 49, gun: gunMount(d + 1, 1.1), body: mergeGeometries([
       ...hull(155, 20, { deck: d, rise: 4.2, stern: 0.84, entry: 0.55 }), ...cells(33, d + 0.2, 4, 4), post(49, d, 0, 4, 3.6, 1.6, HAZE),
-      block(24, d, 0, 5, 3, 9, HAZE, { fore: 1.4, side: 0.8 }), ...ciws(24, d + 3),
+      block(24, d, 0, 5, 3, 9, HAZE, { fore: 1.4, side: 0.8 }), ...turrets('destroyer'),
       block(9, d, 0, 25, 7, 18, HAZE, { fore: 3, aft: 1, side: 1.7 }), block(11, d + 7, 0, 17, 5, 13.5, PALE, { fore: 2.6, aft: 1.4, side: 1.8 }), block(17.6, d + 9.3, 0, 1.4, 1.3, 10.4, GLASS, { fore: 0.7 }),
       block(9, d + 12, 0, 8, 3, 7, HAZE, { fore: 1.6, aft: 1.2, side: 1.4 }), block(5, d + 15, 0, 4.4, 9, 4.4, HAZE, { fore: 1.6, aft: 1.4, side: 1.5 }), post(5, d + 24, 0, 0.5, 0.2, 9, DARK),
       block(5, d + 21, 0, 0.7, 0.5, 13, DARK), block(5, d + 25.5, 0, 0.6, 0.4, 8, DARK), dome(9.6, d + 16.6, 0, 1.6), dome(1, d + 13.4, 4.6, 1.2), dome(1, d + 13.4, -4.6, 1.2),
       block(-9, d, 0, 13, 6, 14, HAZE, { side: 1.2 }), block(-9, d + 6, 0, 8, 5.6, 7.6, PALE, { fore: 1.6, aft: 0.6, side: 1.3 }), block(-9.4, d + 11.6, 0, 4.6, 0.5, 4.2, BLACK),
       block(-26, d, 0, 18, 5.6, 16, HAZE, { aft: 0.8, side: 1.4 }), block(-22, d + 5.6, 0, 8, 5, 7.4, PALE, { fore: 1.4, aft: 0.8, side: 1.3 }), block(-22.4, d + 10.6, 0, 4.4, 0.5, 4, BLACK),
-      dome(-15.8, d + 7.6, 0, 1.5), ...cells(-31, d + 5.6, 3, 4), ...ciws(-38.5, d), boat(-6, d + 0.6, 8.4), boat(-6, d + 0.6, -8.4), ...pad(-59, d, 27, 14.6),
+      dome(-15.8, d + 7.6, 0, 1.5), ...cells(-31, d + 5.6, 3, 4), boat(-6, d + 0.6, 8.4), boat(-6, d + 0.6, -8.4), ...pad(-59, d, 27, 14.6),
     ]),
   };
 }
@@ -116,7 +117,7 @@ function frigate() {
       block(4, d, 0, 36, 7, 15.2, HAZE, { fore: 6, aft: 1, side: 2 }), block(6, d + 7, 0, 22, 4.4, 10.6, PALE, { fore: 4, aft: 2, side: 1.7 }), block(14.6, d + 8.6, 0, 1.6, 1.2, 8.6, GLASS, { fore: 1 }),
       block(4, d + 11.4, 0, 9, 11, 7.4, HAZE, { fore: 3.2, aft: 3, side: 2.7 }), dome(4, d + 23.4, 0, 2), post(-1.5, d + 11, 0, 0.35, 0.15, 11, DARK),
       block(-10, d + 7, 0, 8, 4.6, 7, PALE, { fore: 1.4, aft: 1, side: 1.4 }), block(-10.4, d + 11.6, 0, 4, 0.5, 3.2, BLACK),
-      block(-24, d, 0, 20, 6.4, 14.6, HAZE, { aft: 0.6, side: 1.7 }), ...ciws(-21, d + 6.4), block(-33.8, d + 0.4, 0, 0.8, 4.8, 8, DARK), boat(-4, d + 0.4, 6.8), boat(-4, d + 0.4, -6.8), ...pad(-48, d, 22, 12.4),
+      block(-24, d, 0, 20, 6.4, 14.6, HAZE, { aft: 0.6, side: 1.7 }), ...turrets('frigate'), block(-33.8, d + 0.4, 0, 0.8, 4.8, 8, DARK), boat(-4, d + 0.4, 6.8), boat(-4, d + 0.4, -6.8), ...pad(-48, d, 22, 12.4),
     ]),
   };
 }
@@ -130,7 +131,7 @@ function corvette() {
       ...hull(80, 12, { deck: d, rise: 2.6, stern: 0.9, entry: 0.5 }), post(24, d, 0, 2.4, 2.2, 0.8, HAZE),
       block(7, d, 0, 19, 5, 11, HAZE, { fore: 4, aft: 1, side: 1.8 }), block(8, d + 5, 0, 11, 3.4, 7, PALE, { fore: 2.6, aft: 1.4, side: 1.2 }), block(11.8, d + 6.2, 0, 1.4, 1, 5.6, GLASS, { fore: 0.8 }),
       block(5, d + 8.4, 0, 4, 7, 3.6, HAZE, { fore: 1.3, aft: 1.2, side: 1.2 }), dome(5, d + 16.2, 0, 1.3), block(-10, d, 0, 9, 1.8, 6, DARK), ...tubes,
-      block(-20, d, 0, 8, 3.2, 8, HAZE, { side: 1 }), block(-20, d + 3.2, 0, 4, 0.5, 3.4, BLACK), ...ciws(-28, d), block(-35, d, 0, 5, 0.6, 8, DARK),
+      block(-20, d, 0, 8, 3.2, 8, HAZE, { side: 1 }), block(-20, d + 3.2, 0, 4, 0.5, 3.4, BLACK), ...turrets('corvette'), block(-35, d, 0, 5, 0.6, 8, DARK),
     ]),
   };
 }
