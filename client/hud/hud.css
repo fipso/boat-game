@@ -67,12 +67,16 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .arms { display: flex; width: 790px; } .arms > * { flex: none; } .arms > .grow { flex: 1; }
 #hud .arm { position: relative; height: 138px; padding: 12px 13px; display: grid; grid-template-rows: 16px 1fr 18px; text-align: left; transition: background .16s, color .16s; }
 .arms .cell::before, .arm::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 2px; background: linear-gradient(90deg, var(--cut) 50%, rgb(255 255 255 / .8) 50%); }
-#hud .arm:not(:disabled):hover { background: rgb(255 255 255 / .45); }
+#hud .arm:not(:disabled, .on):hover { background: rgb(255 255 255 / .45); }
 #hud .arm.on { background: linear-gradient(var(--slate-2), var(--slate)); color: #fff; } .arm.on::before { opacity: 0; } .arm.on .key { color: #9fb0b9; }
 #hud .arm:disabled > * { opacity: .38; }
 .arm .art { align-self: center; display: block; } .arm .foot { font-size: 12px; align-self: end; white-space: nowrap; }
 .tubes .bore { fill: none; stroke: currentColor; stroke-width: 1.4; opacity: .35; } .tubes .load { fill: none; stroke: currentColor; stroke-width: 3; } .tubes .round { fill: currentColor; transition: opacity .2s; }
-.vls rect { fill: currentColor; } .vls rect.empty { opacity: .16; }
+.vls rect { fill: currentColor; transition: fill .1s; } .vls rect.empty { opacity: .16; } .vls rect.next { fill: #0b7c8c; } .arm.on .vls rect.next { fill: #35c9dc; }
+/* thumbwheel: missiles per order, turned with the mouse wheel. The cells it takes are lit. */
+.foot:has(.drum) { display: flex; justify-content: space-between; align-items: flex-end; }
+.drum { width: 30px; height: 26px; font: 700 14px/26px B612, sans-serif; text-align: center; color: #fff; background: repeating-linear-gradient(rgb(255 255 255 / .16) 0 1px, transparent 1px 4px), linear-gradient(#0c161c, #0b7c8c 34%, #0b7c8c 66%, #0c161c); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); }
+.arm:disabled .drum { visibility: hidden; }
 .fish { width: 178px; } .fish-body { display: contents; }
 .modes { position: absolute; right: 12px; top: 34px; display: grid; gap: 3px; }
 #hud .modes button { width: 74px; height: 25px; display: flex; align-items: center; gap: 6px; padding: 0 7px; font-size: 12px; background: rgb(255 255 255 / .5); clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px); }

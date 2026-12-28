@@ -251,7 +251,7 @@ export class Overlay {
       this.text(g.pinned ? 'Pull to bend, release to fire' : g.mode === 'search' ? 'Search from here' : g.mode === 'wait' ? 'Sleep here until something passes' : 'Straight through here', m.x + 18, m.y + 6, { size: 11, alpha: 0.9 });
       return;
     }
-    this.text(`${km(d)} km`, s.x + 22, s.y - 8, { bold: true, color: far ? RED : WHITE });
+    const n = arm === 'missile' ? g.salvo(u) : 1; this.text(`${n > 1 ? `${n} missiles, ` : ''}${km(d)} km`, s.x + 22, s.y - 8, { bold: true, color: far ? RED : WHITE });
     this.text(far ? 'Out of range' : target ? (arm === 'buoy' ? 'Drop buoy' : 'Track this contact') : arm === 'buoy' ? 'Drop buoy' : arm === 'gun' ? `Shells land in ${Math.max(1, Math.round(d / 430))} s` : `Bearing ${pad3(bearing(headingTo(u, p)))}`, s.x + 22, s.y + 8, { size: 11, alpha: 0.9, color: far ? RED : WHITE });
   }
 

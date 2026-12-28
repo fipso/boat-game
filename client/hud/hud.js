@@ -1,4 +1,4 @@
-import { CREW, KNOT, km, PING, SPEED_LEVELS, UNITS } from '../../shared/config.js';
+import { CREW, KNOT, km, MISSILE, PING, SPEED_LEVELS, UNITS } from '../../shared/config.js';
 import { bearing } from '../../shared/math.js';
 import { profile } from './profiles.js';
 import './hud.css';
@@ -54,7 +54,7 @@ export class Hud {
     this.game = game; this.sound = sound; this.root = root; root.replaceChildren();
     /** @type {{ id: number, cls: UnitClass, name: string, el: HTMLElement }[]} */
     this.bays = [];
-    this.cls = ''; this.wait = 0; this.goalKey = '';
+    this.cls = ''; this.wait = 0; this.goalKey = ''; this.turned = 0;
 
     this.console = el(`<div class="console"><div class="brief" role="tooltip"><div></div></div><div class="plate"><div class="bays"></div>
       <div class="cell helm"><div class="cap"><span data-name></span><span class="key" data-role></span></div>
@@ -72,7 +72,7 @@ export class Hud {
       ['Left click', 'Select a vessel. Shift adds more.'], ['Right click', 'Sail there. Hold and drag to set the final heading.'],
       ['Pull a submarine', 'Drag it down to dive, up to surface.'], ['Shift + right click', 'Add another waypoint.'],
       ['Right click an enemy', 'Attack with whatever fits.'], ['Drag the sea', 'Move the view. The wheel zooms to the cursor.'],
-      ['Q', 'Torpedo. Press again for direct, search or wait.'], ['W, E, R', 'Missile, gun, sonar buoy.'],
+      ['Q', 'Torpedo. Press again for direct, search or wait.'], ['W, E, R', 'Missile, gun, sonar buoy. Scroll on the missiles to send several.'],
       ['Press and pull', 'While aiming a torpedo, bends its path.'], ['T', 'Change the search pattern.'],
       ['F', 'Active ping. Finds them, and they hear you.'], ['+ and −', 'Engine order. Slow is quiet.'],
       ['A, S, D, G', 'Let the crew attack, listen, dodge or follow.'], ['Right click your own', 'The selected vessels follow it.'],
@@ -95,8 +95,15 @@ export class Hud {
       else if (d.ping !== undefined && g.lead) g.session.order({ type: 'ping', unit: g.lead.id });
       this.refresh();
     });
-    for (const type of ['pointerover', 'focusin']) this.console.addEventListener(type, (e) => this.showBrief(/** @type {Element} */ (e.target).closest('[data-crew]')));
-    for (const type of ['pointerleave', 'focusout']) this.console.addEventListener(type, () => this.showBrief(this.console.querySelector('[data-crew]:hover')));
+    const TOLD = ['[data-crew]', '[data-arm=missile]'];
+    for (const type of ['pointerover', 'focusin']) this.console.addEventListener(type, (e) => this.showBrief(/** @type {Element} */ (e.target).closest(TOLD.join())));
+    for (const type of ['pointerleave', 'focusout']) this.console.addEventListener(type, () => this.showBrief(this.console.querySelector(TOLD.map((s) => `${s}:hover`).join())));
+    // The wheel over the missiles sets how many one order sends. `wheelDeltaY` is 120 per notch in every browser, and touchpads and fine wheels send fractions of that.
+    this.console.addEventListener('wheel', (e) => {
+      e.preventDefault(); if (this.game.menu || !(/** @type {Element} */ (e.target).closest('[data-arm=missile]'))) { this.turned = 0; return; }
+      const d = (/** @type {any} */ (e).wheelDeltaY ?? -e.deltaY) / 120; if (d * this.turned < 0) this.turned = 0;
+      this.turned += d; const n = Math.trunc(this.turned); if (!n) return; this.turned -= n; this.game.changeSalvo(n); this.refresh();
+    }, { passive: false });
     this.clock.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (!b) return; b.blur(); if (b.dataset.sound !== undefined) { this.openMixer(!this.mixer.classList.contains('open')); return; } const r = Number(b.dataset.rate); if (r) { this.game.session.pause(false); this.game.session.speed(r); } else this.togglePause(); });
     this.tag.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (b && this.game.fish !== null) this.game.session.order({ type: 'wake', weapon: this.game.fish, delay: Number(b.dataset.wake) }); });
     this.mixer.addEventListener('input', (e) => { const i = /** @type {HTMLInputElement} */ (e.target); sound.setLevel(/** @type {'music' | 'effects'} */ (i.dataset.mix), Number(i.value) / 100); this.showMix(); });
@@ -164,9 +171,14 @@ export class Hud {
     if (s.result && !this.end.classList.contains('open')) this.finish(s.result, s.time, s.units);
   }
 
-  /** Tells what a crew station does, on a plate above it. @param {Element | null} key */
+  /** Tells what a crew station or the missiles do, on a plate above them. @param {Element | null} key */
   showBrief(key) {
-    const box = /** @type {HTMLElement} */ ($(this.console, '.brief')), d = key instanceof HTMLElement ? key.dataset : null, u = this.game.units.find((o) => o.id === Number(d?.of)), s = STATIONS.find((o) => o.id === d?.crew);
+    const box = /** @type {HTMLElement} */ ($(this.console, '.brief')), lead = this.game.lead;
+    if (key instanceof HTMLElement && key.dataset.arm && lead) {
+      const n = UNITS[lead.cls].volley; box.classList.add('open'); box.style.left = `${Math.min(key.offsetLeft, this.console.offsetWidth - 282)}px`;
+      $(box, 'div').innerHTML = `<div class="cap"><span>Missiles</span><span class="key">W</span></div><p>Scroll here to choose how many go with one click. Right click attacks use the same number.</p><p class="skill"><b>${n > 1 ? `${n} at once` : 'One at a time'}</b> The next ${n > 1 ? `${n} follow` : 'one follows'} after ${MISSILE.cooldown} s.</p>`; return;
+    }
+    const d = key instanceof HTMLElement ? key.dataset : null, u = this.game.units.find((o) => o.id === Number(d?.of)), s = STATIONS.find((o) => o.id === d?.crew);
     box.classList.toggle('open', !!u && !!s); if (!u || !s || !key) return;
     const { level } = u.crew[s.id], max = CREW[s.id].length, sub = UNITS[u.cls].sub;
     $(box, 'div').innerHTML = `<div class="cap"><span>${s.name}</span><span class="key">${s.key}</span></div><p>${level ? s.job(sub) : `${u.name} has no crew for this.`}</p>${level && max > 1 ? `<p class="skill"><b>Level ${level} of ${max}</b> ${s.skill(level, sub)}</p>` : ''}`;
@@ -203,7 +215,7 @@ export class Hud {
         <div class="modes">${/** @type {TorpedoMode[]} */ (['direct', 'search', 'wait']).map((m) => `<button data-mode="${m}">${ICON[m]}${MODE[m]}</button>`).join('')}</div></div>`);
     }
     if (s.sub) out.push(`<div class="cell stock grow"><div class="cap"><span>Torpedo room</span></div><svg width="${Math.ceil(s.torpedoes / 6) * 60}" height="60">${Array.from({ length: s.torpedoes }, (_, i) => `<path transform="translate(${Math.floor(i / 6) * 60} ${(i % 6) * 10})" d="M0 1l4 2h40q6 0 6 1.500t-6 1.500h-40l-4 2z"/>`).join('')}</svg><p data-stock></p></div>`);
-    if (s.missiles) out.push(`<button class="arm" data-arm="missile" style="width:${s.missiles > 8 ? 122 : 102}px"><span class="cap"><span>Missiles</span><span class="key">W</span></span>${rack(s.missiles, s.missiles > 8 ? 8 : s.missiles > 4 ? 4 : 2, s.missiles > 8 ? 9 : s.missiles > 4 ? 15 : 22)}<span class="foot" data-foot></span></button>`);
+    if (s.missiles) out.push(`<button class="arm" data-arm="missile" style="width:${s.missiles > 8 ? 122 : 102}px"><span class="cap"><span>Missiles</span><span class="key">W</span></span>${rack(s.missiles, s.missiles > 8 ? 8 : s.missiles > 4 ? 4 : 2, s.missiles > 8 ? 9 : s.missiles > 4 ? 15 : 22)}<span class="foot"><span data-foot></span><span class="drum num" data-salvo></span></span></button>`);
     if (s.gun) out.push(`<button class="arm" data-arm="gun" style="width:108px"><span class="cap"><span>Gun</span><span class="key">E</span></span><svg class="art" width="84" height="40" viewBox="0 0 84 40"><path fill="currentColor" d="M6 10L20 6H33L42 13V17H80V21.500H42V26L33 33H20L6 29Z"/><path d="M80 12v14" stroke="currentColor" stroke-width="1.500"/></svg><span class="foot" data-foot></span></button>`);
     if (s.buoys) out.push(`<button class="arm" data-arm="buoy" style="width:98px"><span class="cap"><span>Buoys</span><span class="key">R</span></span>${rack(s.buoys, s.buoys > 4 ? 5 : 4, 11).replaceAll('<rect', '<rect rx="5.500"')}<span class="foot" data-foot></span></button>`);
     if (s.sams) out.push(`<div class="cell guard"><div class="cap"><span>Air defence</span><span class="key" data-sams></span></div><div class="cells">${rack(s.sams, 12, 9)}</div><div class="telegraph posture" role="group" aria-label="Air defence"><i class="lever"></i><button data-posture="hold">Hold</button><button data-posture="defend">Defend</button></div></div>`);
@@ -221,7 +233,10 @@ export class Hud {
         b.querySelectorAll('.load').forEach((n, i) => n.setAttribute('stroke-dasharray', `${Math.round((u.tubes[i] ?? 0) * 100)} 100`)); b.querySelectorAll('.round').forEach((n, i) => { /** @type {SVGElement} */ (n).style.opacity = (u.tubes[i] ?? 0) >= 1 ? '1' : '0'; });
         text(foot, g.arm === 'torpedo' && g.mode === 'search' ? PATTERN[g.pattern] : s.sub ? `${u.tubes.filter((t) => t >= 1).length} loaded` : `${u.torpedoes} left`); const wrap = b.parentElement; if (wrap) { wrap.classList.add('fish'); flag(wrap, 'armed', g.arm === 'torpedo'); }
       } else if (arm === 'gun') text(foot, u.gunAt ? 'Cease fire' : 'Ready');
-      else { b.querySelectorAll('rect').forEach((n, i) => flag(n, 'empty', i >= left)); text(foot, left ? `${left} left` : 'Empty'); }
+      else {
+        const next = arm === 'missile' ? g.salvo(u) : 0; b.querySelectorAll('rect').forEach((n, i) => { flag(n, 'empty', i >= left); flag(n, 'next', i < left && i >= left - next); });
+        text(foot, left ? `${left} left` : 'Empty'); if (arm === 'missile') text($(b, '[data-salvo]'), String(next));
+      }
     }
     for (const b of /** @type {NodeListOf<HTMLElement>} */ (c.querySelectorAll('[data-mode]'))) flag(b, 'on', b.dataset.mode === g.mode);
     if (s.sams) { c.querySelectorAll('.guard rect').forEach((n, i) => flag(n, 'empty', i >= u.sams)); text($(c, '[data-sams]'), `${u.sams} SAM`); const at = ['hold', 'defend'].indexOf(u.posture); /** @type {HTMLElement} */ ($(c, '.posture .lever')).style.transform = `translateX(calc(${at * 100}% + ${at * 4}px))`; c.querySelectorAll('[data-posture]').forEach((b, i) => flag(b, 'on', i === at)); }
