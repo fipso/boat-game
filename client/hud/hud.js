@@ -76,7 +76,7 @@ export class Hud {
       ['Press and pull', 'While aiming a torpedo, bends its path.'], ['T', 'Change the search pattern.'],
       ['F', 'Active ping. Finds them, and they hear you.'], ['+ and −', 'Engine order. Slow is quiet.'],
       ['A, S, D, G', 'Let the crew attack, listen, dodge or follow.'], ['Right click your own', 'The selected vessels follow it.'],
-      ['1, 2, 3, 4', 'Pick a vessel, or all of them.'], ['Space, H, M', 'Pause, this list, sound on or off.'],
+      ['1, 2, 3, 4', 'Pick a vessel, or all of them.'], ['Islands', 'Block radar and sound. Radar can\'t see the hatched sea.'], ['Point at an enemy', 'Zoomed out, shows where its radar is blind.'], ['Space, H, M', 'Pause, this list, sound on or off.'],
     ].map(([a, b]) => `<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><div class="row"><button class="go">Close</button></div></div></div>`);
     this.title = el(`<div class="sheet title glass open"><h1>Boat<br>Game</h1><p class="lead"><b></b><span></span></p><div class="row"><button class="go" data-start>Set sail</button><button class="go alt" data-help>Controls</button></div></div>`);
     this.end = el('<div class="sheet card" role="dialog"><div><h2></h2><p data-a></p><p data-b></p><div class="row"><button class="go" data-again>Play again</button></div></div></div>');
@@ -134,6 +134,8 @@ export class Hud {
   /** Fits the console on narrow screens. */
   resize() { const w = $(this.console, '.plate').scrollWidth || 1180; document.documentElement.style.setProperty('--s', String(Math.min(1, (innerWidth - 24) / w))); }
 
+  /** A line on the title card. @param {string} words */
+  warn(words) { const p = el('<p class="warn"></p>'); p.textContent = words; $(this.title, '.lead').after(p); }
   /** @param {{ title: string, brief: string }} mission @param {() => void} start */
   open(mission, start) {
     text($(this.title, '.lead b'), mission.title); text($(this.title, '.lead span'), mission.brief); text($(this.orders, 'h1'), mission.title);
@@ -218,7 +220,7 @@ export class Hud {
     if (s.missiles) out.push(`<button class="arm" data-arm="missile" style="width:${s.missiles > 8 ? 122 : 102}px"><span class="cap"><span>Missiles</span><span class="key">W</span></span>${rack(s.missiles, s.missiles > 8 ? 8 : s.missiles > 4 ? 4 : 2, s.missiles > 8 ? 9 : s.missiles > 4 ? 15 : 22)}<span class="foot"><span data-foot></span><span class="drum num" data-salvo></span></span></button>`);
     if (s.gun) out.push(`<button class="arm" data-arm="gun" style="width:108px"><span class="cap"><span>Gun</span><span class="key">E</span></span><svg class="art" width="84" height="40" viewBox="0 0 84 40"><path fill="currentColor" d="M6 10L20 6H33L42 13V17H80V21.500H42V26L33 33H20L6 29Z"/><path d="M80 12v14" stroke="currentColor" stroke-width="1.500"/></svg><span class="foot" data-foot></span></button>`);
     if (s.buoys) out.push(`<button class="arm" data-arm="buoy" style="width:98px"><span class="cap"><span>Buoys</span><span class="key">R</span></span>${rack(s.buoys, s.buoys > 4 ? 5 : 4, 11).replaceAll('<rect', '<rect rx="5.500"')}<span class="foot" data-foot></span></button>`);
-    if (s.sams) out.push(`<div class="cell guard"><div class="cap"><span>Air defence</span><span class="key" data-sams></span></div><div class="cells">${rack(s.sams, 12, 9)}</div><div class="telegraph posture" role="group" aria-label="Air defence"><i class="lever"></i><button data-posture="hold">Hold</button><button data-posture="defend">Defend</button></div></div>`);
+    if (s.sams) out.push(`<div class="cell guard"><div class="cap"><span>Air defence</span><span class="key" data-sams></span></div><div class="cells">${rack(s.sams, 4, 10)}<svg class="turrets art" width="${s.turrets.length * 22 - 3}" height="20">${s.turrets.map((_, i) => `<path transform="translate(${i * 22})" d="M2 19v-3h2v-8a5 5 0 0 1 10 0h5v2.500h-5v5.500h2v3z"/>`).join('')}</svg></div><div class="telegraph posture" role="group" aria-label="Air defence"><i class="lever"></i><button data-posture="hold">Hold</button><button data-posture="defend">Defend</button></div></div>`);
     out.push(`<div class="cell sense"><div class="cap"><span>${s.radar ? 'Sensors' : 'Sonar'}</span></div>${s.radar ? '<button class="switch" data-radar aria-label="Radar">Radar<i class="rocker"></i></button>' : ''}<button class="ping" data-ping><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" opacity=".3"/><circle cx="22" cy="22" r="13" opacity=".5"/><circle class="cool" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="0 100"/><circle class="core" cx="22" cy="22" r="6.500"/></svg><span>Ping<small data-ping-note>F</small></span></button></div>`);
     $(this.console, '.arms').innerHTML = out.join(''); this.resize();
   }
@@ -239,7 +241,7 @@ export class Hud {
       }
     }
     for (const b of /** @type {NodeListOf<HTMLElement>} */ (c.querySelectorAll('[data-mode]'))) flag(b, 'on', b.dataset.mode === g.mode);
-    if (s.sams) { c.querySelectorAll('.guard rect').forEach((n, i) => flag(n, 'empty', i >= u.sams)); text($(c, '[data-sams]'), `${u.sams} SAM`); const at = ['hold', 'defend'].indexOf(u.posture); /** @type {HTMLElement} */ ($(c, '.posture .lever')).style.transform = `translateX(calc(${at * 100}% + ${at * 4}px))`; c.querySelectorAll('[data-posture]').forEach((b, i) => flag(b, 'on', i === at)); }
+    if (s.sams) { c.querySelectorAll('.guard rect').forEach((n, i) => flag(n, 'empty', i >= u.sams)); text($(c, '[data-sams]'), u.sams === 1 ? '1 rocket' : `${u.sams || 'No'} rockets`); c.querySelectorAll('.turrets path').forEach((n, i) => flag(n, 'firing', u.turrets[i])); const at = ['hold', 'defend'].indexOf(u.posture); /** @type {HTMLElement} */ ($(c, '.posture .lever')).style.transform = `translateX(calc(${at * 100}% + ${at * 4}px))`; c.querySelectorAll('[data-posture]').forEach((b, i) => flag(b, 'on', i === at)); }
     if (s.sub) { c.querySelectorAll('.stock path').forEach((n, i) => flag(n, 'empty', i >= u.torpedoes)); text($(c, '[data-stock]'), u.torpedoes ? `${u.torpedoes} on board` : 'Empty'); }
     if (s.radar) flag($(c, '[data-radar]'), 'on', u.radar);
     const ping = /** @type {HTMLButtonElement} */ ($(c, '[data-ping]')); ping.disabled = u.pingIn > 0; $(ping, '.cool').setAttribute('stroke-dasharray', `${Math.round((u.pingIn / PING.cooldown) * 100)} 100`); text($(ping, '[data-ping-note]'), u.pingIn > 0 ? `${Math.ceil(u.pingIn)} s` : 'F');

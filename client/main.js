@@ -3,6 +3,7 @@ import { Sound } from './audio/sound.js';
 import { Game } from './game.js';
 import { Hud } from './hud/hud.js';
 import { bindInput } from './input.js';
+import { Meter } from './meter.js';
 import { localTransport, Session, socketTransport } from './net.js';
 import { Overlay } from './overlay.js';
 import { World3D } from './view/world3d.js';
@@ -25,23 +26,21 @@ async function boot() {
   const game = new Game(session, view, terrain), overlay = new Overlay(byId('ink'), game), sound = new Sound(game), hud = new Hud(byId('hud'), game, sound);
   const glide = bindInput(sea, game, { help: () => hud.toggleHelp(), pause: () => hud.togglePause() });
 
-  let quality = Math.min(devicePixelRatio || 1, 2);
-  const fit = () => { view.resize(innerWidth, innerHeight, quality); overlay.resize(innerWidth, innerHeight); hud.resize(); };
+  const meter = new Meter(view, () => view.resize(innerWidth, innerHeight, meter.scale));
+  const fit = () => { meter.fit(); overlay.resize(innerWidth, innerHeight); hud.resize(); };
   addEventListener('resize', fit); fit();
+  if (meter.software) hud.warn('This browser is drawing without your graphics card, so the game will be slow. Turn on graphics acceleration in the browser settings, then check chrome://gpu.');
 
   const group = session.latest?.units ?? [], mid = { x: group.reduce((a, u) => a + u.x, 0) / group.length, z: group.reduce((a, u) => a + u.z, 0) / group.length };
   view.cam = { x: mid.x - 190, z: mid.z - 190, H: 1150 }; view.goal = { ...view.cam };
   session.pause(true);
   hud.open(welcome.mission, () => { game.menu = false; session.pause(false); game.select([group[0].id]); view.lookAt(mid.x + 90, mid.z + 40, 900); });
 
-  let last = performance.now(), slow = 0;
+  let last = performance.now();
   /** @param {number} now */
   const frame = (now) => {
     requestAnimationFrame(frame);
     const real = Math.max(0, (now - last) / 1000), dt = Math.min(0.1, real), before = session.time; last = now;
-    // Trade resolution for smoothness on slower graphics cards. Resizing clears the canvas, so it has to happen before drawing.
-    slow = slow * 0.96 + (real > 0.024 ? 0.04 : 0);
-    if (slow > 0.6 && quality > 0.7 && real < 0.4) { quality = Math.max(0.7, quality * 0.85); slow = 0; view.resize(innerWidth, innerHeight, quality); }
     for (const e of session.advance(dt)) {
       view.handle(e); hud.handle(e); sound.handle(e);
       if (e.type === 'ping') game.pings.push({ x: e.x, z: e.z, r: e.r, t: 0 });
@@ -49,10 +48,10 @@ async function boot() {
     }
     game.prune(); glide(dt);
     view.sync(session.units, session.contacts, session.weapons, session.time, Math.max(0, Math.min(0.5, session.time - before)));
-    view.render(dt); overlay.draw(session.time, dt); hud.update(dt); sound.update(dt);
+    meter.run(real * 1000, () => view.render(dt)); overlay.draw(session.time, dt); hud.update(dt); sound.update(dt);
   };
   requestAnimationFrame(frame);
-  if (import.meta.env.DEV) Object.assign(window, { game, hud, sound });
+  if (import.meta.env.DEV) Object.assign(window, { game, hud, sound, meter });
 }
 
 boot().catch((e) => { byId('hud').innerHTML = '<div class="sheet card open"><div><h2>Could not start</h2><p></p></div></div>'; const p = document.querySelector('#hud p'); if (p) p.textContent = e.message; console.error(e); });

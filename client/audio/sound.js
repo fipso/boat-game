@@ -126,7 +126,7 @@ export class Sound {
       case 'splash': if (e.land) this.at('dirt', /** @type {any} */ (e), { gain: 0.4 }); else this.at('splash', /** @type {any} */ (e), { gain: 0.55 * (e.size ?? 1) }); break;
       case 'launch': this.at(e.kind === 'torpedo' ? 'tube' : e.kind === 'sam' ? 'sam' : 'launch', /** @type {any} */ (e), { gain: e.kind === 'sam' ? 0.7 : 0.95, floor: 0.1 }); if (e.kind === 'sam') this.heat = 22; break;
       case 'shell': if (e.kind === 'buoy') { this.at('thunk', /** @type {any} */ (e), { gain: 0.8, floor: 0.1 }); this.at('plop', { x: e.tx, z: e.tz }, { gain: 0.8, delay: e.T / (s.latest?.scale ?? 1) }); } else { this.at('gun', /** @type {any} */ (e), { gain: 0.8, floor: 0.06 }); if (near) this.heat = Math.max(this.heat, 12); } break;
-      case 'ciws': this.at('ciws', /** @type {any} */ (e), { gain: 0.6, floor: 0.1, every: 0.2 }); this.heat = 22; break;
+      case 'turret': this.at('turret', /** @type {any} */ (e), { gain: 0.6, floor: 0.1, every: 0.2 }); this.heat = 22; break;
       case 'decoy': this.at('fizz', /** @type {any} */ (e), { gain: 0.6, floor: 0.12 }); break;
       case 'ping': this.at(e.own === s.welcome?.side ? 'ping' : 'pingFoe', /** @type {any} */ (e), { gain: 0.8, floor: 0.3, every: 0.4 }); break;
       case 'sunk': this.at('sinking', /** @type {any} */ (e), { gain: 1, floor: 0.35, delay: 0.7 }); if (e.depth < 20) this.at('boomHull', /** @type {any} */ (e), { gain: 1.3, floor: 0.35 }); this.dip(); break;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { NOISE, SUN } from './glsl.js';
+import { noiseMap } from './noise.js';
 
 /**
  * Two GPU particle pools. A particle is written once at birth and animated in the shader,
@@ -32,7 +33,7 @@ function pool(max, layout, material) {
 export class Fx {
   constructor() {
     this.time = 0;
-    this.uniforms = { uT: { value: 0 }, uSun: { value: new THREE.Vector3(...SUN).normalize() }, uMin: { value: 0 } };
+    this.uniforms = { tNoise: noiseMap, uT: { value: 0 }, uSun: { value: new THREE.Vector3(...SUN).normalize() }, uMin: { value: 0 } };
     this.puffs = pool(PUFFS, { aPos: 3, aVel: 3, aLife: 2, aSize: 2, aTint: 4, aKind: 2 }, {
       uniforms: this.uniforms,
       vertexShader: /* glsl */ `

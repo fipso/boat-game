@@ -108,7 +108,7 @@ export const RECIPES = {
   // ---- weapons
   gun1: () => blast(101, { T: 1.9, hi: 190, lo: 46, fall: 26, thump: 9, bright: 5200, dark: 240, close: 16, body: 10, tail: 2.8, crack: 1.6, drive: 2.4 }),
   gun2: () => blast(102, { T: 1.9, hi: 175, lo: 43, fall: 23, thump: 8.5, bright: 4600, dark: 220, close: 14, body: 9, tail: 2.6, crack: 1.5, drive: 2.4 }),
-  ciws: () => { const r = rng(110), a = new Filter(), b = new Filter(); return finish(tone(0.36, (t) => { const u = (t * 74) % 1, on = t < 0.27 ? 1 : decay(t - 0.27, 40), w = r() * 2 - 1; return Math.tanh((a.run(w * decay(u, 7), 2100, 0.9).low * 2.4 + Math.sin(TAU * 148 * t) * decay(u, 5) + b.run(w, 420, 6).band * 0.25) * 1.6) * attack(t, 0.008) * on; }), 0.75); },
+  turret: () => { const r = rng(110), a = new Filter(), b = new Filter(); return finish(tone(0.36, (t) => { const u = (t * 74) % 1, on = t < 0.27 ? 1 : decay(t - 0.27, 40), w = r() * 2 - 1; return Math.tanh((a.run(w * decay(u, 7), 2100, 0.9).low * 2.4 + Math.sin(TAU * 148 * t) * decay(u, 5) + b.run(w, 420, 6).band * 0.25) * 1.6) * attack(t, 0.008) * on; }), 0.75); },
   launch1: () => rocket(120, 3.4, 3000), launch2: () => rocket(121, 3.2, 3300),
   sam1: () => rocket(125, 1.9, 5200), sam2: () => rocket(126, 1.8, 5600),
   tube: () => { const r = rng(130), a = new Filter(), s = tone(1.8, (t) => a.run(r() * 2 - 1, lerp(1700, 260, smoothstep(0, 0.5, t)), 0.8).low * attack(t, 0.012) * decay(t, 5) * 1.6 + Math.sin(TAU * (78 * t - 18 * t * t)) * decay(t, 9)); mix(s, bubbles(1.8, 55, r, 180, 900), 0.12, 0.3); return finish(s, 0.8); },

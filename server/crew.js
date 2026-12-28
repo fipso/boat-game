@@ -73,7 +73,7 @@ export function incoming(w, u, range) {
   let near = null; let nd = range;
   for (const o of w.weapons) {
     if (o.kind !== 'torpedo' || o.side === u.side || o.state === 'sleep' || Math.abs(angleDiff(o.h, headingTo(o, u))) > 0.9) continue;
-    const d = dist(o, u); if (d < nd) { nd = d; near = o; }
+    const d = dist(o, u); if (d < nd && !w.terrain.muffled(o, u)) { nd = d; near = o; }
   }
   return near;
 }
