@@ -1,0 +1,317 @@
+import { BUOY, CIWS, DECOY, GUN, MISSILE, PERISCOPE, SAM, TORPEDO } from '../shared/config.js';
+import { searchPattern } from '../shared/course.js';
+import { angleDiff, approach, bearing, clamp, dist, headingTo, TAU } from '../shared/math.js';
+import { loudness, reveal } from './sensors.js';
+import { enemyOf } from './world.js';
+/** @import { SearchPattern, Side, TorpedoMode, Vec2 } from '../shared/types.js' */
+/** @import { Unit, World } from './world.js' */
+
+/**
+ * @typedef {object} Weapon
+ * @property {number} id
+ * @property {Side} side
+ * @property {'torpedo' | 'missile' | 'sam' | 'decoy' | 'buoy'} kind
+ * @property {number} x
+ * @property {number} z
+ * @property {number} y          Height above water, negative is depth.
+ * @property {number} h
+ * @property {string} state      Torpedo: run, search, sleep, home. Others: run.
+ * @property {number} left       Metres of range left, or seconds of life for buoys and decoys.
+ * @property {number} full
+ * @property {Unit | null} from
+ * @property {boolean} dead
+ * @property {boolean} seen      The enemy side already called it out.
+ * @property {TorpedoMode} [mode]
+ * @property {SearchPattern} [pattern]
+ * @property {Vec2[]} [path]
+ * @property {number} [runDepth]
+ * @property {number} [wakeAt]
+ * @property {number[]} [fooled] Decoys this torpedo has already passed.
+ * @property {Vec2} [goal]
+ * @property {string | null} [contact]
+ * @property {Weapon} [target]   What a SAM is chasing.
+ * @property {number} [hears]
+ *
+ * @typedef {{ side: Side, x: number, z: number, at: number, from: Unit }} Shell
+ */
+
+/** @param {World} w @param {Partial<Weapon> & { side: Side, kind: Weapon['kind'], x: number, z: number, h: number, left: number }} o @returns {Weapon} */
+function spawn(w, o) {
+  /** @type {Weapon} */
+  const n = { id: w.nextId++, y: 0, state: 'run', full: o.left, from: null, dead: false, seen: false, ...o };
+  w.weapons.push(n);
+  return n;
+}
+
+// ---------------------------------------------------------------- orders
+
+/** @param {World} w @param {Unit} u @param {Vec2[]} path @param {TorpedoMode} mode @param {SearchPattern} pattern */
+export function fireTorpedo(w, u, path, mode, pattern) {
+  const tube = u.tubes.findIndex((t) => t >= 1);
+  if (tube < 0 || u.torpedoes <= 0) { w.log(u.side, u.torpedoes > 0 ? `${u.name}: tubes are reloading` : `${u.name}: no torpedoes left`, 'warn', u); return false; }
+  u.tubes[tube] = 0; u.torpedoes--;
+  const h = headingTo(u, path[0]);
+  spawn(w, {
+    side: u.side, kind: 'torpedo', x: u.x + Math.cos(h) * u.spec.length * 0.3, z: u.z + Math.sin(h) * u.spec.length * 0.3,
+    y: -Math.max(6, u.depth), h, left: TORPEDO.range, from: u, mode, pattern, path: path.map((p) => ({ x: p.x, z: p.z })), runDepth: Math.max(8, u.depth), fooled: [],
+  });
+  w.show({ type: 'launch', kind: 'torpedo', x: u.x, z: u.z, h, depth: u.depth }, u.side);
+  return true;
+}
+
+/** @param {World} w @param {Weapon} t @param {Vec2} p */
+export function steerTorpedo(w, t, p) {
+  t.path = [{ x: p.x, z: p.z }]; t.state = 'run'; t.wakeAt = undefined;
+  if (t.mode === 'wait') t.mode = 'search';
+}
+
+/** @param {World} w @param {Weapon} t @param {number} delay seconds */
+export function wakeTorpedo(w, t, delay) {
+  if (t.state !== 'sleep') return;
+  if (delay > 0) { t.wakeAt = w.time + Math.min(delay, 600); return; }
+  t.wakeAt = undefined; t.mode = 'search'; t.state = 'search'; t.path = searchPattern(t, t.h, t.pattern ?? 'circle');
+}
+
+/** @param {World} w @param {Unit} u @param {Vec2} p @param {string | null} contact */
+export function fireMissile(w, u, p, contact) {
+  if (u.missiles <= 0 || u.cd.missile > 0) return false;
+  if (dist(u, p) > u.spec.missileRange) { w.log(u.side, `${u.name}: target is out of missile range`, 'warn', u); return false; }
+  u.missiles--; u.cd.missile = MISSILE.cooldown;
+  spawn(w, { side: u.side, kind: 'missile', x: u.x, z: u.z, y: u.spec.sub ? -u.depth : 8, h: headingTo(u, p), left: u.spec.missileRange * 1.15, from: u, goal: { x: p.x, z: p.z }, contact });
+  w.show({ type: 'launch', kind: 'missile', x: u.x, z: u.z, h: u.h, unit: u.id, depth: u.depth }, u.side);
+  reveal(w, enemyOf(u.side), u, dist(u, p) < 6000 ? 450 : 1400);
+  return true;
+}
+
+/** @param {World} w @param {Unit} u @param {Vec2} p @param {string | null} contact */
+export function fireGun(w, u, p, contact) {
+  if (!u.spec.gun || u.depth > 2) return false;
+  if (dist(u, p) > u.spec.gun) { w.log(u.side, `${u.name}: target is out of gun range`, 'warn', u); return false; }
+  u.gun = { x: p.x, z: p.z, contact, spread: GUN.spread };
+  return true;
+}
+
+/** @param {World} w @param {Unit} u @param {Vec2} p */
+export function dropBuoy(w, u, p) {
+  if (u.buoys <= 0 || u.cd.buoy > 0) return;
+  if (dist(u, p) > BUOY.range) return w.log(u.side, `${u.name}: too far to drop a buoy`, 'warn', u);
+  if (w.terrain.height(p.x, p.z) > -8) return w.log(u.side, `${u.name}: buoys need deeper water`, 'warn', u);
+  u.buoys--; u.cd.buoy = 0.8;
+  const T = dist(u, p) / BUOY.flight;
+  w.show({ type: 'shell', x: u.x, z: u.z, tx: p.x, tz: p.z, T, kind: 'buoy' }, u.side);
+  spawn(w, { side: u.side, kind: 'buoy', x: p.x, z: p.z, h: 0, left: BUOY.life + T, full: BUOY.life, state: 'air', hears: 0, from: u });
+}
+
+// ---------------------------------------------------------------- simulation
+
+/** @param {World} w @param {number} dt */
+export function stepWeapons(w, dt) {
+  for (const u of w.units) defend(w, u);
+  for (const o of w.weapons) {
+    if (o.kind === 'torpedo') torpedo(w, o, dt);
+    else if (o.kind === 'missile') missile(w, o, dt);
+    else if (o.kind === 'sam') sam(w, o, dt);
+    else {
+      o.left -= dt;
+      if (o.kind === 'buoy') { o.hears = (o.hears ?? 0) * (1 - dt * 0.6); if (o.state === 'air' && o.left <= o.full) o.state = 'run'; }
+      if (o.left <= 0) o.dead = true;
+    }
+  }
+  for (const s of w.shells) if (w.time >= s.at) impact(w, s);
+  w.shells = w.shells.filter((s) => w.time < s.at);
+  w.weapons = w.weapons.filter((o) => !o.dead);
+}
+
+/** @param {Weapon} o @param {number} h @param {number} rate */
+function turnTo(o, h, rate) { o.h += clamp(angleDiff(o.h, h), -rate, rate); }
+
+/** @param {World} w @param {Weapon} t @param {number} dt */
+function torpedo(w, t, dt) {
+  t.fooled ??= []; t.path ??= [];
+  const seabed = -w.terrain.height(t.x, t.z);
+  if (t.state === 'sleep') {
+    t.left -= dt * (TORPEDO.range / TORPEDO.sleepFor) * 0.35;
+    t.y = approach(t.y, -Math.min(seabed - 1.5, 300), 9 * dt);
+    if (t.left <= 0) { t.dead = true; return; }
+    const heard = w.units.find((e) => e.side !== t.side && dist(e, t) < TORPEDO.wakeRange * Math.pow(loudness(e), 0.7));
+    if (heard) {
+      t.mode = 'search'; t.state = 'search'; t.h = headingTo(t, heard); t.path = searchPattern(t, t.h, t.pattern ?? 'circle');
+      w.log(t.side, `Sleeping torpedo heard something, bearing ${String(bearing(t.h)).padStart(3, '0')}`, 'good', t);
+      w.tell(t.side, { type: 'wake', x: t.x, z: t.z });
+    } else if (t.wakeAt !== undefined && w.time >= t.wakeAt) wakeTorpedo(w, t, 0);
+    return;
+  }
+
+  t.left -= TORPEDO.speed * dt;
+  if (t.left <= 0) { t.dead = true; w.log(t.side, 'Torpedo ran out of battery', 'info', t); return; }
+
+  // Seeker: takes the loudest thing in the cone, which is what makes decoys work.
+  const run = t.full - t.left;
+  /** @type {{ x: number, z: number, y: number, unit: Unit | null, decoy: Weapon | null } | null} */
+  let prey = null; let best = 0;
+  if (run > TORPEDO.arm) {
+    for (const e of w.units) {
+      if (e.side === t.side) continue;
+      const d = dist(e, t); if (d > TORPEDO.seeker || Math.abs(angleDiff(t.h, headingTo(t, e))) > (t.state === 'home' ? 1.5 : TORPEDO.cone)) continue;
+      const s = (0.35 + loudness(e)) / (d + 60); if (s > best) { best = s; prey = { x: e.x, z: e.z, y: -Math.max(5, e.depth), unit: e, decoy: null }; }
+    }
+    for (const e of w.weapons) {
+      if (e.kind !== 'decoy' || e.side === t.side || t.fooled.includes(e.id)) continue;
+      const d = dist(e, t); if (d > TORPEDO.seeker || Math.abs(angleDiff(t.h, headingTo(t, e))) > 1.2) continue;
+      const s = 1.5 / (d + 60); if (s > best) { best = s; prey = { x: e.x, z: e.z, y: e.y, unit: null, decoy: e }; }
+    }
+  }
+
+  let depth = t.runDepth ?? 10;
+  if (prey) {
+    if (t.state !== 'home') { t.state = 'home'; w.tell(t.side, { type: 'lock', x: t.x, z: t.z }); }
+    const lead = prey.unit ? dist(prey, t) / TORPEDO.speed * 0.8 : 0;
+    const aim = prey.unit ? { x: prey.x + Math.cos(prey.unit.h) * prey.unit.v * lead, z: prey.z + Math.sin(prey.unit.h) * prey.unit.v * lead } : prey;
+    turnTo(t, headingTo(t, aim), TORPEDO.turn * 1.5 * dt);
+    depth = -prey.y;
+    if (prey.decoy && dist(prey, t) < 35) { t.fooled.push(prey.decoy.id); t.state = 'search'; t.path = searchPattern(t, t.h, 'circle'); }
+    const e = prey.unit;
+    if (e) {
+      const dx = t.x - e.x, dz = t.z - e.z, along = dx * Math.cos(e.h) + dz * Math.sin(e.h), side = -dx * Math.sin(e.h) + dz * Math.cos(e.h);
+      if (Math.abs(along) < e.spec.length * 0.5 && Math.abs(side) < e.spec.beam * 0.5 + 7 && Math.abs(-t.y - Math.max(5, e.depth)) < 20) {
+        t.dead = true; w.show({ type: 'boom', kind: 'torpedo', x: t.x, z: t.z, y: -e.depth, unit: e.id }, t.side);
+        w.log(t.side, `Torpedo hit${w.contacts[t.side].get(e.id)?.cls ? ` on ${e.spec.label.toLowerCase()}` : ''}`, 'good', t);
+        w.log(e.side, `${e.name}: torpedo hit`, 'warn', e);
+        w.damage(e, TORPEDO.damage * (0.85 + w.rand() * 0.3)); return;
+      }
+    }
+  } else {
+    if (t.state === 'home') { t.state = 'search'; t.path = searchPattern(t, t.h, 'circle'); }
+    while (t.path.length && dist(t, t.path[0]) < 48) t.path.shift();
+    if (t.path.length) turnTo(t, headingTo(t, t.path[0]), TORPEDO.turn * dt);
+    else if (t.mode === 'wait') { t.state = 'sleep'; w.log(t.side, 'Torpedo asleep, listening', 'info', t); return; }
+    else if (t.mode === 'search') { t.state = 'search'; t.path = searchPattern(t, t.h, t.pattern ?? 'snake'); }
+  }
+  t.y = approach(t.y, -Math.max(5, Math.min(depth, seabed - 4)), TORPEDO.dive * dt);
+  t.x += Math.cos(t.h) * TORPEDO.speed * dt; t.z += Math.sin(t.h) * TORPEDO.speed * dt;
+  if (seabed < 5) { t.dead = true; w.show({ type: 'boom', kind: 'ground', x: t.x, z: t.z, y: 0 }, t.side); w.log(t.side, 'Torpedo ran aground', 'warn', t); return; }
+
+  if (!t.seen) {
+    const foe = enemyOf(t.side), ear = w.units.find((e) => e.side === foe && dist(e, t) < 2500);
+    if (ear) { t.seen = true; w.log(foe, `${ear.name}: torpedo in the water, bearing ${String(bearing(headingTo(ear, t))).padStart(3, '0')}`, 'warn', t); w.tell(foe, { type: 'alarm', kind: 'torpedo' }); }
+  }
+}
+
+/** @param {World} w @param {Weapon} m @param {number} dt */
+function missile(w, m, dt) {
+  m.goal ??= { x: m.x, z: m.z };
+  m.left -= MISSILE.speed * dt;
+  if (m.left <= 0) { m.dead = true; w.show({ type: 'splash', x: m.x, z: m.z, size: 0.6 }, m.side); return; }
+  const run = m.full - m.left;
+  if (m.contact) { const c = [...w.contacts[m.side].values()].find((o) => o.id === m.contact); if (c && c.err < 900) m.goal = { x: c.x, z: c.z }; }
+  /** @type {Unit | null} */
+  let prey = null; let bd = MISSILE.seeker;
+  if (dist(m, m.goal) < 1500 || m.state === 'home') for (const e of w.units) {
+    if (e.side === m.side || e.depth > 3) continue;
+    const d = dist(e, m); if (d < bd && Math.abs(angleDiff(m.h, headingTo(m, e))) < MISSILE.cone) { bd = d; prey = e; }
+  }
+  if (prey) { m.state = 'home'; turnTo(m, headingTo(m, prey), MISSILE.turn * 1.6 * dt); }
+  else if (dist(m, m.goal) > 260 && m.state !== 'home') turnTo(m, headingTo(m, m.goal), MISSILE.turn * dt);
+  const slow = Math.min(1, 0.25 + run / 420), ground = Math.max(0, w.terrain.height(m.x, m.z));
+  const alt = Math.max(ground + 22, run < 500 ? 110 : prey && bd < 500 ? 8 : 24);
+  m.y = approach(m.y, alt, (m.y < alt ? 95 : 60) * dt);
+  m.x += Math.cos(m.h) * MISSILE.speed * slow * dt; m.z += Math.sin(m.h) * MISSILE.speed * slow * dt;
+  if (prey && dist(m, prey) < 26) {
+    m.dead = true; w.show({ type: 'boom', kind: 'missile', x: m.x, z: m.z, y: 8, unit: prey.id }, m.side);
+    w.log(m.side, 'Missile hit', 'good', m); w.log(prey.side, `${prey.name}: missile hit`, 'warn', prey);
+    w.damage(prey, MISSILE.damage * (0.8 + w.rand() * 0.4)); return;
+  }
+  if (!m.seen) {
+    const foe = enemyOf(m.side), eye = w.units.find((e) => e.side === foe && dist(e, m) < (e.radar ? 4200 : 1500));
+    if (eye) { m.seen = true; w.log(foe, `${eye.name}: missile inbound, bearing ${String(bearing(headingTo(eye, m))).padStart(3, '0')}`, 'warn', m); w.tell(foe, { type: 'alarm', kind: 'missile' }); }
+  }
+}
+
+/** @param {World} w @param {Weapon} s @param {number} dt */
+function sam(w, s, dt) {
+  s.left -= SAM.speed * dt;
+  const t = s.target;
+  if (s.left <= 0 || !t || t.dead) { s.dead = true; w.show({ type: 'boom', kind: 'air', x: s.x, z: s.z, y: s.y, size: 0.35 }); return; }
+  turnTo(s, headingTo(s, t), 3 * dt);
+  const run = s.full - s.left, d = dist(s, t);
+  s.y = approach(s.y, run < 260 ? 150 : t.y + d * 0.12, 190 * dt);
+  const v = SAM.speed * Math.min(1, 0.2 + run / 500);
+  s.x += Math.cos(s.h) * v * dt; s.z += Math.sin(s.h) * v * dt;
+  if (d < 40) {
+    s.dead = true;
+    if (w.rand() < SAM.kill) { t.dead = true; w.show({ type: 'boom', kind: 'air', x: t.x, z: t.z, y: t.y, size: 1 }); w.log(s.side, 'Missile intercepted', 'good', t); }
+    else w.show({ type: 'boom', kind: 'air', x: s.x, z: s.z, y: s.y, size: 0.45 });
+  }
+}
+
+/** Everything a ship does on its own. @param {World} w @param {Unit} u */
+function defend(w, u) {
+  if (u.gun) shoot(w, u);
+  if (u.posture === 'hold') return;
+  const s = u.spec;
+  /** @type {Weapon | null} */
+  let near = null; let nd = Infinity, fish = false;
+  for (const o of w.weapons) {
+    if (o.side === u.side || o.dead) continue;
+    const d = dist(o, u);
+    if (o.kind === 'missile' && d < (u.radar ? SAM.range : 1300) && d < nd && !(d > 500 && w.weapons.filter((q) => q.kind === 'sam' && q.target === o).length >= (d < 1400 ? 2 : 1))) { near = o; nd = d; }
+    if (o.kind === 'torpedo' && d < 1000 && o.state === 'home') fish = true;
+  }
+  if (near && s.sams && u.sams > 0 && u.cd.sam <= 0 && nd > 200) {
+    u.sams--; u.cd.sam = SAM.cooldown;
+    spawn(w, { side: u.side, kind: 'sam', x: u.x, z: u.z, y: 12, h: headingTo(u, near), left: SAM.range * 1.6, from: u, target: near });
+    w.show({ type: 'launch', kind: 'sam', x: u.x, z: u.z, h: u.h, unit: u.id }, u.side);
+  }
+  if (s.ciws && u.cd.ciws <= 0) {
+    const m = w.weapons.find((o) => o.kind === 'missile' && !o.dead && o.side !== u.side && dist(o, u) < s.ciws);
+    if (m) {
+      u.cd.ciws = CIWS.interval;
+      w.show({ type: 'ciws', unit: u.id, x: u.x, z: u.z, tx: m.x, ty: m.y, tz: m.z }, u.side);
+      if (w.rand() < CIWS.kill) { m.dead = true; w.show({ type: 'boom', kind: 'air', x: m.x, z: m.z, y: m.y, size: 0.9 }, u.side); w.log(u.side, `${u.name}: turret stopped a missile`, 'good', m); }
+    }
+  }
+  if (fish && u.cd.decoy <= 0) {
+    u.cd.decoy = DECOY.cooldown;
+    for (const k of [-1, 1]) spawn(w, { side: u.side, kind: 'decoy', x: u.x - Math.cos(u.h + k * 0.5) * s.length * 0.7, z: u.z - Math.sin(u.h + k * 0.5) * s.length * 0.7, y: -Math.max(5, u.depth), h: 0, left: DECOY.life });
+    w.show({ type: 'decoy', x: u.x, z: u.z, depth: u.depth }, u.side); w.log(u.side, `${u.name}: decoys out`, 'info', u);
+  }
+  if (u.posture === 'free' && !s.sub) for (const c of w.contacts[u.side].values()) {
+    if (!c.live || c.domain !== 'surface' || c.err > 200) continue;
+    const d = dist(u, c);
+    if (s.gun && !u.gun && d < s.gun) fireGun(w, u, c, c.id);
+    else if (d < s.missileRange && u.missiles > 2 && u.cd.missile <= -18) fireMissile(w, u, c, c.id);
+  }
+}
+
+/** Long range gunfire that walks onto the target. @param {World} w @param {Unit} u */
+function shoot(w, u) {
+  const g = u.gun; if (!g) return;
+  /** @type {Vec2} */
+  let aim = g;
+  if (g.contact) {
+    const c = [...w.contacts[u.side].values()].find((o) => o.id === g.contact);
+    if (!c || c.err > 700) { u.gun = null; return; }
+    const T = dist(u, c) / GUN.shell; aim = { x: c.x + Math.cos(c.h) * c.v * T, z: c.z + Math.sin(c.h) * c.v * T }; g.x = c.x; g.z = c.z;
+  }
+  if (dist(u, aim) > u.spec.gun * 1.05) { u.gun = null; w.log(u.side, `${u.name}: target left gun range`, 'info', u); return; }
+  if (u.cd.gun > 0) return;
+  u.cd.gun = GUN.cooldown;
+  const a = w.rand() * TAU, r = g.spread * Math.sqrt(w.rand()), p = { x: aim.x + Math.cos(a) * r, z: aim.z + Math.sin(a) * r };
+  g.spread = Math.max(GUN.minSpread, g.spread * GUN.tighten);
+  const T = dist(u, p) / GUN.shell;
+  w.shells.push({ side: u.side, ...p, at: w.time + T, from: u });
+  w.show({ type: 'shell', unit: u.id, x: u.x, z: u.z, tx: p.x, tz: p.z, T, kind: 'shell' }, u.side);
+  if (g.spread < 60) reveal(w, enemyOf(u.side), u, 200);
+}
+
+/** @param {World} w @param {Shell} s */
+function impact(w, s) {
+  const e = w.units.find((o) => {
+    if (o.side === s.side || o.depth > PERISCOPE) return false;
+    const dx = s.x - o.x, dz = s.z - o.z, along = dx * Math.cos(o.h) + dz * Math.sin(o.h), side = -dx * Math.sin(o.h) + dz * Math.cos(o.h);
+    return Math.abs(along) < o.spec.length * 0.5 && Math.abs(side) < o.spec.beam * 0.5 + 5;
+  });
+  if (!e) return w.show({ type: 'splash', x: s.x, z: s.z, size: 1, land: w.terrain.height(s.x, s.z) > 0 }, s.side);
+  w.show({ type: 'boom', kind: 'shell', x: s.x, z: s.z, y: 8, unit: e.id }, s.side);
+  w.damage(e, GUN.damage * (0.7 + w.rand() * 0.6));
+}

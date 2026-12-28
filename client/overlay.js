@@ -1,0 +1,268 @@
+import { BUOY, DEPTH_STOPS, DISPLAY_SCALE, THERMAL_LAYER, TORPEDO, UNITS, km } from '../shared/config.js';
+import { bearing, clamp, dist, headingTo, smoothstep, TAU } from '../shared/math.js';
+import { outline } from './view/models.js';
+/** @import { ContactView, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
+/** @import { Game } from './game.js' */
+
+const WHITE = '#ffffff', RED = '#ff7a5c', FRAME = 13;
+const pad3 = (/** @type {number} */ n) => String(n).padStart(3, '0');
+
+/** Hairline graphics on the glass: courses, ranges, contacts, depth lines and the chart frame. */
+export class Overlay {
+  /** @param {HTMLCanvasElement} canvas @param {Game} game */
+  constructor(canvas, game) {
+    this.canvas = canvas; this.game = game; this.c = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d')); this.t = 0;
+    /** @type {Partial<Record<UnitClass, [number, number][]>>} */
+    this.outlines = {};
+    /** Name labels already placed this frame. @type {{ x: number, y: number }[]} */
+    this.labels = [];
+    this.hatch = this.makeHatch(WHITE); this.hatchRed = this.makeHatch(RED);
+  }
+  /** @param {string} color */
+  makeHatch(color) {
+    const h = document.createElement('canvas'); h.width = h.height = 7; const x = /** @type {CanvasRenderingContext2D} */ (h.getContext('2d'));
+    x.strokeStyle = color; x.globalAlpha = 0.5; x.beginPath(); x.moveTo(-1, 8); x.lineTo(8, -1); x.moveTo(-1, 1); x.lineTo(1, -1); x.moveTo(6, 8); x.lineTo(8, 6); x.stroke();
+    return /** @type {CanvasPattern} */ (this.c.createPattern(h, 'repeat'));
+  }
+  /** @param {number} w @param {number} h */
+  resize(w, h) { const d = Math.min(devicePixelRatio || 1, 2); this.canvas.width = w * d; this.canvas.height = h * d; this.d = d; this.w = w; this.h = h; }
+
+  // ---- primitives
+
+  /** @param {string} s @param {number} x @param {number} y @param {{ color?: string, align?: CanvasTextAlign, alpha?: number, size?: number, bold?: boolean }} [o] */
+  text(s, x, y, { color = WHITE, align = 'left', alpha = 1, size = 12, bold = false } = {}) {
+    const c = this.c; c.save(); c.globalAlpha *= alpha; c.font = `${bold ? 700 : 400} ${size}px B612, sans-serif`; c.textAlign = align; c.fillStyle = color; c.shadowColor = 'rgba(3,30,48,.7)'; c.shadowBlur = 4; c.fillText(s, x, y); c.restore();
+  }
+  /** @param {number} x @param {number} y @param {number} z */
+  at(x, y, z) { return this.game.view.project(x, y, z); }
+  /** @param {Vec2[]} pts @param {number} [y] */
+  trace(pts, y = 0) { const c = this.c; c.beginPath(); pts.forEach((p, i) => { const s = this.at(p.x, y, p.z); if (i) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); }); }
+  /** Circle or ellipse lying on the sea. @param {number} x @param {number} z @param {number} r @param {number} [ratio] @param {number} [axis] */
+  ring(x, z, r, ratio = 1, axis = 0) {
+    const n = 72; this.trace(Array.from({ length: n + 1 }, (_, i) => { const a = (i / n) * TAU, u = Math.cos(a) * r, v = Math.sin(a) * r * ratio; return { x: x + u * Math.cos(axis) - v * Math.sin(axis), z: z + u * Math.sin(axis) + v * Math.cos(axis) }; }));
+  }
+  /** @param {string} color @param {number} width @param {number} alpha @param {number[]} [dash] */
+  stroke(color, width, alpha, dash = []) { const c = this.c; c.save(); c.strokeStyle = color; c.lineWidth = width; c.globalAlpha *= alpha; c.setLineDash(dash); c.stroke(); c.restore(); }
+  /** Hull seen from above. @param {UnitClass} cls @param {number} x @param {number} z @param {number} h @param {number} [y] @param {number} [gap] Clearance around the hull */
+  hullPath(cls, x, z, h, y = 0, gap = 0) {
+    const o = (this.outlines[cls] ??= outline(cls)); this.trace([...o, o[0]].map(([p, q]) => { const a = p + Math.sign(p) * gap, b = q + Math.sign(q) * gap; return { x: x + Math.cos(h) * a - Math.sin(h) * b, z: z + Math.sin(h) * a + Math.cos(h) * b }; }), y);
+  }
+  /** Symbol used once a vessel is too small to see. @param {{ x: number, y: number }} s @param {number} h @param {string} color @param {boolean} hollow @param {number} [k] */
+  glyph(s, h, color, hollow, k = 1) {
+    const c = this.c; c.save(); c.translate(s.x, s.y); c.rotate(h); c.scale(k, k); c.beginPath(); c.moveTo(11, 0); c.lineTo(3, -4.2); c.lineTo(-8, -4.2); c.lineTo(-8, 4.2); c.lineTo(3, 4.2); c.closePath(); c.shadowColor = 'rgba(3,30,48,.6)'; c.shadowBlur = 4;
+    if (hollow) { c.strokeStyle = color; c.lineWidth = 1.6 / k; c.stroke(); } else { c.fillStyle = color; c.fill(); }
+    c.restore();
+  }
+
+  // ---- frame
+
+  /** @param {number} time @param {number} dt */
+  draw(time, dt) {
+    const c = this.c, g = this.game; this.t += dt; c.setTransform(this.d ?? 1, 0, 0, this.d ?? 1, 0, 0); c.clearRect(0, 0, this.canvas.width, this.canvas.height); c.lineJoin = 'round';
+    this.frame();
+    if (g.menu) return;
+    this.pings(dt);
+    for (const w of g.session.weapons) this.weapon(w);
+    for (const u of g.units) this.course(u);
+    if (g.arm) this.aim(); else if (g.moving) this.plan();
+    for (const k of g.session.contacts) this.contact(k);
+    this.labels = [];
+    for (const u of [...g.units].sort((a, b) => Number(b.id === g.lead?.id) - Number(a.id === g.lead?.id))) this.vessel(u);
+    this.offscreen();
+    if (g.box) { const b = g.box; c.beginPath(); c.rect(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0)); this.stroke(WHITE, 1, 0.9); c.fillStyle = 'rgba(255,255,255,.08)'; c.fill(); }
+  }
+
+  /** The screen edge is a chart border: it always tells you where you are and how far things are. */
+  frame() {
+    const c = this.c, g = this.game, w = this.w ?? 0, h = this.h ?? 0, half = g.terrain.size / 2, H = g.view.cam.H;
+    c.beginPath(); c.rect(FRAME, FRAME, w - FRAME * 2, h - FRAME * 2); this.stroke(WHITE, 1, 0.55);
+    const raw = (H / h) * 110, mag = 10 ** Math.floor(Math.log10(raw)), step = ([1, 2, 5, 10].find((n) => n * mag >= raw) ?? 10) * mag;
+    const show = (/** @type {number} */ v) => { const k = ((v + half) * DISPLAY_SCALE) / 1000; return step * DISPLAY_SCALE < 1000 ? k.toFixed(1) : String(Math.round(k)); };
+    const tl = g.view.ground(FRAME, FRAME), tr = g.view.ground(w - FRAME, FRAME), bl = g.view.ground(FRAME, h - FRAME);
+    c.beginPath();
+    for (let x = Math.ceil(tl.x / (step / 5)) * (step / 5), i = Math.round(x / (step / 5)); x < tr.x; x += step / 5, i++) {
+      const sx = FRAME + ((x - tl.x) / (tr.x - tl.x)) * (w - FRAME * 2), big = i % 5 === 0; c.moveTo(sx, FRAME); c.lineTo(sx, FRAME + (big ? 8 : 4));
+      if (big && Math.abs(x) <= half && sx > 60 && sx < w - 60) this.text(show(x), sx, FRAME + 20, { align: 'center', size: 11, alpha: 0.8 });
+    }
+    for (let z = Math.ceil(tl.z / (step / 5)) * (step / 5), i = Math.round(z / (step / 5)); z < bl.z; z += step / 5, i++) {
+      const sy = this.at(tl.x + ((z - tl.z) / (bl.z - tl.z)) * (bl.x - tl.x), 0, z).y, big = i % 5 === 0; if (sy < FRAME || sy > h - FRAME) continue;
+      c.moveTo(FRAME, sy); c.lineTo(FRAME + (big ? 8 : 4), sy); c.moveTo(w - FRAME, sy); c.lineTo(w - FRAME - (big ? 8 : 4), sy);
+      if (big && Math.abs(z) <= half && sy > 40 && sy < h - 40) this.text(show(z), w - FRAME - 12, sy + 4, { align: 'right', size: 11, alpha: 0.8 });
+    }
+    this.stroke(WHITE, 1, 0.7);
+  }
+
+  /** @param {number} dt */
+  pings(dt) { for (const p of this.game.pings) { p.t += dt; const k = p.t / 2.6; this.ring(p.x, p.z, p.r * (1 - (1 - k) ** 2)); this.stroke(WHITE, 1.5, (1 - k) * 0.9); } this.game.pings = this.game.pings.filter((p) => p.t < 2.6); }
+
+  /** @param {UnitView} u */
+  course(u) {
+    const g = this.game, path = g.session.paths.get(u.id); if (!path?.length) return;
+    let i = 0, best = Infinity; path.forEach((p, k) => { const d = dist(p, u); if (d < best) { best = d; i = k; } });
+    if (i >= path.length - 1 && u.v < 1) return;
+    const on = g.selected.includes(u.id); this.trace([u, ...path.slice(i + 1)]); this.stroke(WHITE, 1.25, on ? 0.85 : 0.3, [6, 6]);
+    const a = path[path.length - 2] ?? u, b = path[path.length - 1], px = this.pxLength(u.cls);
+    if (on && dist(u, b) > 60) { if (px > 26) { this.hullPath(u.cls, b.x, b.z, headingTo(a, b)); this.stroke(WHITE, 1, 0.6); } else { const s = this.at(b.x, 0, b.z); this.c.beginPath(); this.c.arc(s.x, s.y, 4, 0, TAU); this.stroke(WHITE, 1.25, 0.8); } }
+  }
+  /** @param {UnitClass} cls */
+  pxLength(cls) { return (UNITS[cls].length / this.game.view.cam.H) * (this.h ?? 1); }
+
+  plan() {
+    const g = this.game, m = g.moving; if (!m) return;
+    for (const p of g.plans) {
+      this.trace([p.unit, ...p.path]); this.stroke(WHITE, 1.5, 0.95, [6, 6]);
+      if (this.pxLength(p.unit.cls) > 26) { this.hullPath(p.unit.cls, p.end.x, p.end.z, p.end.h); this.stroke(WHITE, 1.25, 0.9); } else this.glyph(this.at(p.end.x, 0, p.end.z), p.end.h, WHITE, true, 0.9);
+    }
+    const lead = g.plans[0]; if (!lead) return;
+    const s = this.at(m.to.x, 0, m.to.z), len = lead.path.length * 24;
+    this.text(`${km(len)} km`, s.x + 18, s.y - 12, { bold: true }); if (m.h !== null) this.text(`Heading ${pad3(bearing(m.h))}°`, s.x + 18, s.y + 4, { alpha: 0.85 });
+  }
+
+  /** Skips a name that would land on another one. @param {string} s @param {number} x @param {number} y @param {boolean} on @param {CanvasTextAlign} align */
+  name(s, x, y, on, align) {
+    if (this.labels.some((l) => Math.abs(l.x - x) < 70 && Math.abs(l.y - y) < 14)) return;
+    this.labels.push({ x, y }); this.text(s, x, y, { align, bold: on, alpha: on ? 1 : 0.78 });
+  }
+
+  /** @param {UnitView} u */
+  vessel(u) {
+    const g = this.game, spec = UNITS[u.cls], on = g.selected.includes(u.id), px = this.pxLength(u.cls), top = this.at(u.x, 0, u.z), small = 1 - smoothstep(22, 34, px), c = this.c;
+    const dive = g.diving?.id === u.id, hot = !g.arm && !g.moving && g.mouse.over && g.unitAt(g.mouse.x, g.mouse.y)?.id === u.id;
+    if (spec.sub) this.depthLine(u, top, on, dive, hot, small);
+    else if (on && px > 26) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1.4, 0.95); }
+    else if (hot && px > 26) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1, 0.5); }
+    if (small > 0) {
+      c.save(); c.globalAlpha = small; this.glyph(top, u.h, WHITE, spec.sub, on ? 1.15 : 0.95);
+      if (on) { c.beginPath(); c.arc(top.x, top.y, 17, 0, TAU); this.stroke(WHITE, 1.25, 0.9); }
+      c.restore();
+    }
+    if (!spec.sub && !dive && this.inside(top)) { const y = top.y + Math.max(20, px * 0.13 + 14) + (small > 0 ? 10 : 0); this.name(u.name, top.x, y, on, 'center'); }
+    if (u.gunAt) { this.ring(u.gunAt.x, u.gunAt.z, 45); this.stroke(RED, 1.25, 0.9, [4, 4]); }
+    if (u.id === g.lead?.id && !g.arm && g.view.cam.H > 6000 && u.radar) { this.ring(u.x, u.z, spec.radar); this.stroke(WHITE, 1, 0.28); const s = this.at(u.x, 0, u.z - spec.radar); this.text(`Radar ${km(spec.radar)} km`, s.x, s.y - 6, { align: 'center', size: 11, alpha: 0.6 }); }
+  }
+
+  /**
+   * A submarine hangs from the surface on a line. Drag it down to dive.
+   * @param {UnitView} u @param {{ x: number, y: number }} top @param {boolean} on @param {boolean} dive @param {boolean} hot @param {number} small
+   */
+  depthLine(u, top, on, dive, hot, small) {
+    const c = this.c, g = this.game, k = g.depthScale, body = this.at(u.x, -u.depth, u.z), open = dive || hot;
+    if (small < 1) { this.hullPath(u.cls, u.x, u.z, u.h, -u.depth, on ? 2.5 : 0.8); this.stroke(WHITE, on ? 1.4 : 1, (on ? 0.95 : 0.35 + 0.4 * smoothstep(60, 160, u.depth)) * (1 - small)); }
+    c.beginPath(); c.ellipse(top.x, top.y, 6, 4.6, 0, 0, TAU); this.stroke(WHITE, 1.4, 1 - small * (open ? 0 : 1));
+    if (!open) {
+      if (small < 1 && body.y - top.y > 5) { c.beginPath(); c.moveTo(top.x, top.y + 5); c.lineTo(top.x, body.y); this.stroke(WHITE, 1, 0.75 * (1 - small)); }
+      const label = u.depth < 2 ? u.name : `${u.name}  −${Math.round(u.depth)} m`;
+      if (!this.inside(top)) return; if (small > 0.5) this.name(label, top.x, top.y + 30, on, 'center'); else this.name(label, top.x + 13, top.y + 4, on, 'left');
+      if (Math.abs(u.depthOrder - u.depth) > 3) this.text(`→ −${Math.round(u.depthOrder)} m`, small > 0.5 ? top.x : top.x + 13, small > 0.5 ? top.y + 45 : top.y + 19, { align: small > 0.5 ? 'center' : 'left', size: 11, alpha: 0.75 });
+      return;
+    }
+    const max = UNITS[u.cls].maxDepth, floor = g.floor(u), y = (/** @type {number} */ d) => top.y + d * k, want = dive && g.diving ? g.diving.depth : u.depthOrder;
+    c.beginPath(); c.moveTo(top.x, top.y + 5); c.lineTo(top.x, y(floor)); this.stroke(WHITE, 1.25, 0.95);
+    if (floor < max - 1) { c.fillStyle = this.hatch; c.save(); c.globalAlpha = 0.9; c.fillRect(top.x - 34, y(floor), 68, Math.min(26, (max - floor) * k)); c.restore(); c.beginPath(); c.moveTo(top.x - 34, y(floor)); c.lineTo(top.x + 34, y(floor)); this.stroke(WHITE, 1.25, 0.95); this.text('Seabed', top.x - 40, y(floor) + 4, { align: 'right', size: 11 }); }
+    if (THERMAL_LAYER < floor) { c.beginPath(); c.moveTo(top.x - 62, y(THERMAL_LAYER)); c.lineTo(top.x + 62, y(THERMAL_LAYER)); this.stroke(WHITE, 1, 0.75, [2, 4]); this.text('Thermal layer', top.x - 68, y(THERMAL_LAYER) + 4, { align: 'right', size: 11, alpha: 0.8 }); }
+    for (const s of DEPTH_STOPS) if (s.depth <= floor && s.depth > 0) { const near = Math.abs(want - s.depth) < 1; c.beginPath(); c.moveTo(top.x - (near ? 11 : 6), y(s.depth)); c.lineTo(top.x + (near ? 11 : 6), y(s.depth)); this.stroke(WHITE, near ? 2 : 1.25, near ? 1 : 0.75); }
+    c.beginPath(); c.arc(top.x, y(u.depth), 3, 0, TAU); c.fillStyle = WHITE; c.fill();
+    this.hullAt(u, top.x, y(want), dive);
+    const stop = DEPTH_STOPS.find((s) => Math.abs(s.depth - want) < 1), lx = top.x + this.pxHalf(u) + 14;
+    this.text(want < 1 ? 'Surface' : `−${Math.round(want)} m`, lx, y(want) + 1, { bold: true, size: 14 });
+    this.text(dive ? stop && stop.depth ? stop.name : want > THERMAL_LAYER ? 'Hidden below the layer' : want < 1 ? 'Everyone can see you' : 'Above the layer' : 'Drag to change depth', lx, y(want) + 17, { size: 11, alpha: 0.85 });
+  }
+  /** @param {UnitView} u */
+  pxHalf(u) { return clamp(this.pxLength(u.cls) * 0.5 * Math.abs(Math.cos(u.h)), 12, 90); }
+  /** Ghost of the ordered depth on the depth line. @param {UnitView} u @param {number} x @param {number} y @param {boolean} solid */
+  hullAt(u, x, y, solid) {
+    const c = this.c, o = (this.outlines[u.cls] ??= outline(u.cls)), k = Math.max((this.h ?? 1) / this.game.view.cam.H, 0.34); c.save(); c.translate(x, y); c.rotate(u.h); c.scale(k, k); c.beginPath(); o.forEach(([a, b], i) => (i ? c.lineTo(a, b) : c.moveTo(a, b))); c.closePath(); c.restore();
+    c.save(); c.globalAlpha = solid ? 0.3 : 0.12; c.fillStyle = WHITE; c.fill(); c.restore(); this.stroke(WHITE, 1.5, 1);
+  }
+
+  /** @param {ContactView} k */
+  contact(k) {
+    const c = this.c, g = this.game, s = this.at(k.x, 0, k.z), known = k.domain !== null, color = known ? RED : WHITE, fade = k.live ? 1 : clamp(1 - k.age / 150, 0.35, 0.8);
+    const hot = g.mouse.over && g.contactAt(g.mouse.x, g.mouse.y)?.id === k.id;
+    c.save(); c.globalAlpha = fade;
+    const title = k.cls ? UNITS[k.cls].label : k.domain === 'sub' ? 'Submarine' : k.domain === 'surface' ? 'Surface ship' : 'Unknown';
+    if (g.isFixed(k) && k.cls) {
+      const px = this.pxLength(k.cls), sub = UNITS[k.cls].sub, p = this.at(k.x, -k.depth, k.z);
+      if (px > 26) { this.hullPath(k.cls, k.x, k.z, k.h, sub ? -k.depth : 4, 4); this.stroke(RED, hot ? 2 : 1.4, 0.95); } else this.glyph(p, k.h, RED, sub, hot ? 1.2 : 1);
+      const y = p.y + Math.max(22, px * 0.16 + 16); this.text(title, p.x, y, { color: RED, align: 'center', bold: true });
+      if (k.hp !== null && k.hp < 0.99) { c.beginPath(); c.moveTo(p.x - 24, y + 8); c.lineTo(p.x + 24, y + 8); this.stroke(WHITE, 2, 0.35); c.beginPath(); c.moveTo(p.x - 24, y + 8); c.lineTo(p.x - 24 + 48 * k.hp, y + 8); this.stroke(RED, 2, 1); }
+    } else {
+      this.ring(k.x, k.z, k.err, k.ratio, k.axis); c.save(); c.globalAlpha *= 0.55; c.fillStyle = known ? this.hatchRed : this.hatch; c.fill(); c.restore(); this.stroke(color, 1.1, 0.85, k.live ? [] : [5, 5]);
+      const r = hot ? 9 : 7; c.beginPath(); c.moveTo(s.x, s.y - r); c.lineTo(s.x + r, s.y); c.lineTo(s.x, s.y + r); c.lineTo(s.x - r, s.y); c.closePath(); c.fillStyle = 'rgba(6,42,66,.35)'; c.fill(); this.stroke(color, 1.7, 1);
+      this.text(title, s.x + 14, s.y - 1, { color, bold: true }); this.text(k.live ? `±${km(k.err)} km` : `Lost ${Math.round(k.age)} s ago`, s.x + 14, s.y + 13, { size: 11, alpha: 0.85, color });
+    }
+    c.restore();
+    const lead = g.lead; if (hot && lead) this.text(`${km(dist(lead, k))} km, bearing ${pad3(bearing(headingTo(lead, k)))}`, s.x + 14, s.y + 28, { size: 11 });
+  }
+
+  /** @param {WeaponView} w */
+  weapon(w) {
+    const c = this.c, g = this.game, s = this.at(w.x, w.y, w.z), px = (this.h ?? 1) / g.view.cam.H;
+    if (w.kind === 'buoy') {
+      if (w.state === 'air') return; const hears = w.hears ?? 0;
+      for (let i = 0; i < 3; i++) { const k = (this.t * 0.22 + i / 3 + w.id * 0.17) % 1; this.ring(w.x, w.z, Math.max(150, 34 / px) * k); this.stroke(hears > 0.03 ? RED : WHITE, 1, (1 - k) * (hears > 0.03 ? 0.95 : 0.5)); }
+      c.beginPath(); c.arc(s.x, s.y, 3, 0, TAU); c.fillStyle = WHITE; c.fill(); if ((w.fuel ?? 1) < 0.2) this.text('Battery low', s.x + 9, s.y + 4, { size: 11, alpha: 0.7 }); return;
+    }
+    if (w.kind === 'decoy' || w.kind === 'sam') return;
+    if (!w.own) {
+      const r = 12 + Math.sin(this.t * 9) * 1.5; for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 6)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 6), s.y + b * r); this.stroke(RED, 1.7, 1); }
+      this.dart(s, w.h, RED, w.kind === 'torpedo'); return;
+    }
+    if (w.kind === 'missile') { if (px < 0.8) this.dart(s, w.h, WHITE, false); return; }
+    const on = g.fish === w.id;
+    if (w.state === 'sleep') {
+      this.ring(w.x, w.z, TORPEDO.wakeRange * 0.62); this.stroke(WHITE, 1, on ? 0.7 : 0.32, [1.5, 5]); c.beginPath(); c.arc(s.x, s.y, 8 + Math.sin(this.t * 1.8) * 1.2, 0, TAU); this.stroke(WHITE, 1.5, 1); this.dart(s, w.h, WHITE, true);
+      this.text('Waiting', s.x + 15, s.y + 4, { alpha: 0.95 }); return;
+    }
+    if (w.path?.length) { this.trace([w, ...w.path], w.y); this.stroke(WHITE, 1.1, on ? 0.8 : 0.45, [5, 6]); }
+    const r = TORPEDO.seeker, a = w.state === 'home' ? 0.35 : TORPEDO.cone, sweep = Math.sin(this.t * 3) * a * 0.82, arc = Array.from({ length: 13 }, (_, i) => { const q = w.h - a + (i / 12) * a * 2; return { x: w.x + Math.cos(q) * r, z: w.z + Math.sin(q) * r }; });
+    this.trace([w, ...arc, w], w.y); const far = this.at(w.x + Math.cos(w.h) * r, w.y, w.z + Math.sin(w.h) * r), grad = c.createLinearGradient(s.x, s.y, far.x, far.y), tone = w.state === 'home' ? '255,122,92' : '255,255,255';
+    grad.addColorStop(0, `rgba(${tone},.34)`); grad.addColorStop(1, `rgba(${tone},.03)`); c.fillStyle = grad; c.fill(); this.stroke(w.state === 'home' ? RED : WHITE, 1, 0.45);
+    if (w.state !== 'home') { this.trace([w, { x: w.x + Math.cos(w.h + sweep) * r, z: w.z + Math.sin(w.h + sweep) * r }], w.y); this.stroke(WHITE, 1, 0.55); }
+    if (px < 1.6 || on) this.dart(s, w.h, WHITE, true);
+    if (on) { c.beginPath(); c.arc(s.x, s.y, 14, 0, TAU); this.stroke(WHITE, 1.4, 1); }
+    this.text(w.state === 'home' ? 'Target locked' : w.state === 'search' ? 'Searching' : 'Running', s.x + 16, s.y + 16, { size: 11, alpha: 0.9, color: w.state === 'home' ? RED : WHITE });
+  }
+  /** @param {{ x: number, y: number }} s @param {number} h @param {string} color @param {boolean} slim */
+  dart(s, h, color, slim) { const c = this.c, w = slim ? 1.8 : 3.4; c.save(); c.translate(s.x, s.y); c.rotate(h); c.beginPath(); c.moveTo(7, 0); c.lineTo(-6, -w); c.lineTo(slim ? -6 : -3, 0); c.lineTo(-6, w); c.closePath(); c.fillStyle = color; c.fill(); c.restore(); }
+
+  /** Preview of the armed weapon. */
+  aim() {
+    const c = this.c, g = this.game, arm = g.arm, u = g.shooter(); if (!arm || !u) return;
+    const m = g.mouse, target = g.contactAt(m.x, m.y), p = target ?? g.view.ground(m.x, m.y), s = this.at(p.x, 0, p.z), d = dist(u, p), max = g.range(u, arm), far = d > max;
+    if (arm !== 'torpedo') { this.ring(u.x, u.z, max); this.stroke(WHITE, 1.1, 0.6); this.trace([u, p]); this.stroke(far ? RED : WHITE, 1.2, 0.8, [3, 5]); }
+    if (arm === 'missile') { const x = [[-1, -1], [1, -1], [1, 1], [-1, 1]], r = 15; for (const [a, b] of x) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 7)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 7), s.y + b * r); this.stroke(far ? RED : WHITE, 1.7, 1); } }
+    if (arm === 'gun') { this.ring(p.x, p.z, 130); this.stroke(far ? RED : WHITE, 1.2, 0.9, [4, 4]); this.ring(p.x, p.z, 15); this.stroke(far ? RED : WHITE, 1.4, 1); }
+    if (arm === 'buoy') { this.ring(p.x, p.z, BUOY.sonar * 0.5); this.stroke(WHITE, 1, 0.55, [2, 5]); c.beginPath(); c.arc(s.x, s.y, 4, 0, TAU); this.stroke(far ? RED : WHITE, 1.5, 1); }
+    if (arm === 'torpedo') {
+      const t = g.torpedoPlan(); if (!t) return; const long = t.length > TORPEDO.range;
+      this.trace([t.unit, ...t.path]); this.stroke(long ? RED : WHITE, 1.7, 1); const e = this.at(t.end.x, 0, t.end.z);
+      if (g.mode === 'search') { this.trace([t.end, ...t.after]); this.stroke(WHITE, 1.2, 0.75, [5, 6]); }
+      else if (g.mode === 'wait') { this.ring(t.end.x, t.end.z, TORPEDO.wakeRange * 0.62); this.stroke(WHITE, 1.2, 0.7, [1.5, 5]); }
+      else { const f = 1500; this.trace([t.end, { x: t.end.x + Math.cos(t.h) * f, z: t.end.z + Math.sin(t.h) * f }]); this.stroke(WHITE, 1.2, 0.7, [5, 6]); }
+      c.beginPath(); c.arc(e.x, e.y, 5, 0, TAU); this.stroke(WHITE, 1.6, 1); if (g.pinned) { c.beginPath(); c.moveTo(e.x, e.y); c.lineTo(m.x, m.y); this.stroke(WHITE, 1, 0.5, [2, 3]); }
+      this.text(`${km(t.length)} km, ${Math.round(t.length / TORPEDO.speed)} s`, m.x + 18, m.y - 10, { bold: true });
+      this.text(g.pinned ? 'Pull to bend, release to fire' : g.mode === 'search' ? 'Search from here' : g.mode === 'wait' ? 'Sleep here until something passes' : 'Straight through here', m.x + 18, m.y + 6, { size: 11, alpha: 0.9 });
+      return;
+    }
+    this.text(`${km(d)} km`, s.x + 22, s.y - 8, { bold: true, color: far ? RED : WHITE });
+    this.text(far ? 'Out of range' : target ? (arm === 'buoy' ? 'Drop buoy' : 'Track this contact') : arm === 'buoy' ? 'Drop buoy' : arm === 'gun' ? `Shells land in ${Math.max(1, Math.round(d / 430))} s` : `Bearing ${pad3(bearing(headingTo(u, p)))}`, s.x + 22, s.y + 8, { size: 11, alpha: 0.9, color: far ? RED : WHITE });
+  }
+
+  /** False for anything that gets a marker on the frame instead. @param {{ x: number, y: number }} s */
+  inside(s) { const m = FRAME + 16; return s.x > m && s.x < (this.w ?? 0) - m && s.y > m && s.y < (this.h ?? 0) - m; }
+
+  /** Things you own or fear that are outside the view get a marker on the frame. */
+  offscreen() {
+    const g = this.game, w = this.w ?? 0, h = this.h ?? 0, m = FRAME + 16;
+    /** @param {number} x @param {number} z @param {string} label @param {string} color */
+    const mark = (x, z, label, color) => {
+      const s = this.at(x, 0, z); if (this.inside(s)) return;
+      const a = Math.atan2(s.y - h / 2, s.x - w / 2), k = Math.min(Math.abs((w / 2 - m) / Math.cos(a)), Math.abs((h / 2 - m) / Math.sin(a))), p = { x: w / 2 + Math.cos(a) * k, y: h / 2 + Math.sin(a) * k };
+      this.dart(p, a, color, false); const right = Math.cos(a) > 0; this.text(label, p.x + (right ? -12 : 12), p.y + 4, { align: right ? 'right' : 'left', size: 11, color });
+    };
+    for (const u of g.units) mark(u.x, u.z, u.name, WHITE);
+    for (const o of g.session.weapons) if (!o.own && (o.kind === 'torpedo' || o.kind === 'missile')) mark(o.x, o.z, o.kind === 'torpedo' ? 'Torpedo' : 'Missile', RED);
+  }
+}
+

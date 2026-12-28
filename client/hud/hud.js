@@ -1,0 +1,212 @@
+import { KNOT, PING, SPEED_LEVELS, UNITS } from '../../shared/config.js';
+import { bearing } from '../../shared/math.js';
+import { profile } from './profiles.js';
+import './hud.css';
+/** @import { GameEvent, Objective, Posture, TorpedoMode, UnitClass, UnitView } from '../../shared/types.js' */
+/** @import { Arm, Game } from '../game.js' */
+/** @import { Sound } from '../audio/sound.js' */
+
+/** @param {string} html @returns {HTMLElement} */
+function el(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return /** @type {HTMLElement} */ (t.content.firstElementChild); }
+/** @template {Element} T @param {ParentNode} root @param {string} sel @returns {T} */
+const $ = (root, sel) => { const n = root.querySelector(sel); if (!n) throw new Error(`Missing ${sel}`); return /** @type {T} */ (n); };
+/** @param {Element} n @param {string} s writes only on change, so the DOM stays quiet */
+const text = (n, s) => { if (n.textContent !== s) n.textContent = s; };
+/** @param {Element} n @param {string} cls @param {boolean} on */
+const flag = (n, cls, on) => { if (n.classList.contains(cls) !== on) n.classList.toggle(cls, on); };
+
+const ICON = {
+  direct: '<svg viewBox="0 0 18 12"><path d="M1 6h15M12 2l4 4-4 4"/></svg>',
+  search: '<svg viewBox="0 0 18 12"><path d="M1 9c2-9 4-9 5.500-3s3.500 6 5-0 3-5 5.500-3"/></svg>',
+  wait: '<svg viewBox="0 0 18 12"><circle cx="9" cy="6" r="2"/><path d="M4 2.500a6 6 0 0 0 0 7M14 2.500a6 6 0 0 1 0 7"/></svg>',
+  open: '<svg viewBox="0 0 15 15"><path d="M7.500 1.500l6 6-6 6-6-6z"/></svg>', done: '<svg viewBox="0 0 15 15"><path d="M2 8l4 4 7-9"/></svg>', failed: '<svg viewBox="0 0 15 15"><path d="M3 3l9 9M12 3l-9 9"/></svg>',
+  sound: '<svg viewBox="0 0 18 14"><path class="cone" d="M1 5h3l4-3.500v11L4 9H1z"/><path class="waves" d="M11 4.500a4 4 0 0 1 0 5M13.500 2.500a7 7 0 0 1 0 9"/><path class="cross" d="M11.500 4.500l5 5M16.500 4.500l-5 5"/></svg>',
+  pause: '<svg viewBox="0 0 11 11"><path d="M1.500 0h3v11h-3zM6.500 0h3v11h-3z"/></svg>',
+};
+/** @type {Record<TorpedoMode, string>} */
+const MODE = { direct: 'Direct', search: 'Search', wait: 'Wait' };
+const PATTERN = { snake: 'Snaking', circle: 'Circling', spiral: 'Spiralling' };
+
+/** Rack of square cells, filled while loaded. @param {number} n @param {number} per @param {number} s */
+const rack = (n, per, s) => { const rows = Math.ceil(n / per), g = 3; return `<svg class="vls art" width="${per * (s + g)}" height="${rows * (s + g)}">${Array.from({ length: n }, (_, i) => `<rect x="${(i % per) * (s + g)}" y="${Math.floor(i / per) * (s + g)}" width="${s}" height="${s}"/>`).join('')}</svg>`; };
+
+/** The console, objectives, log and screens. Reads the game every tenth of a second and never holds state of its own. */
+export class Hud {
+  /** @param {HTMLElement} root @param {Game} game @param {Sound} sound */
+  constructor(root, game, sound) {
+    this.game = game; this.sound = sound; this.root = root; root.replaceChildren();
+    /** @type {{ id: number, cls: UnitClass, name: string, el: HTMLElement }[]} */
+    this.bays = [];
+    this.cls = ''; this.wait = 0; this.goalKey = '';
+
+    this.console = el(`<div class="console"><div class="plate"><div class="bays"></div>
+      <div class="cell helm"><div class="cap"><span data-name></span><span class="key" data-role></span></div>
+        <div class="speed"><b data-kn>0</b><span>kn</span><span class="hdg num" data-hdg></span></div>
+        <div class="telegraph" role="group" aria-label="Engine order"><i class="lever"></i>${SPEED_LEVELS.map((l, i) => `<button data-level="${i}">${l.name}</button>`).join('')}</div>
+        <div class="noise" title="How far away you can be heard"><span>Noise</span>${Array.from({ length: 24 }, (_, i) => `<i style="height:${4 + i * 0.4}px"></i>`).join('')}</div></div>
+      <div class="arms"></div></div></div>`);
+    this.orders = el('<section class="orders glass"><h1></h1><ul></ul></section>');
+    this.log = el('<div class="log up glass" role="log" aria-live="polite"></div>');
+    this.clock = el(`<div class="clock"><b>00:00</b><div class="rate"><button data-rate="0" aria-label="Pause">${ICON.pause}</button><button data-rate="1">1×</button><button data-rate="2">2×</button><button data-rate="4">4×</button></div><button class="speaker" data-sound aria-label="Sound" aria-expanded="false">${ICON.sound}</button></div>`);
+    this.mixer = el(`<div class="mixer" role="group" aria-label="Sound"><div>${[['music', 'Music'], ['effects', 'Effects']].map(([k, n]) => `<label><span>${n}</span><input type="range" min="0" max="100" step="1" data-mix="${k}"><output class="num"></output></label>`).join('')}<button class="switch" data-mute role="switch"><span>Sound <span class="key">M</span></span><i class="rocker"></i></button></div></div>`);
+    this.pausedNote = el('<div class="paused glass">Paused. You can still give orders.</div>');
+    this.tag = el('<div class="tag"><button data-wake="0">Wake now</button><button data-wake="60">Wake in 60 s</button></div>');
+    this.help = el(`<div class="sheet card" role="dialog" aria-label="Controls"><div><h2>Controls</h2><div class="keys">${[
+      ['Left click', 'Select a vessel. Shift adds more.'], ['Right click', 'Sail there. Hold and drag to set the final heading.'],
+      ['Pull a submarine', 'Drag it down to dive, up to surface.'], ['Shift + right click', 'Add another waypoint.'],
+      ['Right click an enemy', 'Attack with whatever fits.'], ['Drag the sea', 'Move the view. The wheel zooms to the cursor.'],
+      ['Q', 'Torpedo. Press again for direct, search or wait.'], ['W, E, R', 'Missile, gun, sonar buoy.'],
+      ['Press and pull', 'While aiming a torpedo, bends its path.'], ['T', 'Change the search pattern.'],
+      ['F', 'Active ping. Finds them, and they hear you.'], ['+ and −', 'Engine order. Slow is quiet.'],
+      ['1, 2, 3, 4', 'Pick a vessel, or all of them.'], ['Space, H, M', 'Pause, this list, sound on or off.'],
+    ].map(([a, b]) => `<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><div class="row"><button class="go">Close</button></div></div></div>`);
+    this.title = el(`<div class="sheet title glass open"><h1>Boat<br>Game</h1><p class="lead"><b></b><span></span></p><div class="row"><button class="go" data-start>Set sail</button><button class="go alt" data-help>Controls</button></div></div>`);
+    this.end = el('<div class="sheet card" role="dialog"><div><h2></h2><p data-a></p><p data-b></p><div class="row"><button class="go" data-again>Play again</button></div></div></div>');
+    root.append(this.orders, this.log, this.clock, this.pausedNote, this.mixer, this.tag, this.console, this.title, this.end, this.help);
+    this.setVisible(false);
+
+    this.console.addEventListener('click', (e) => {
+      const b = /** @type {Element} */ (e.target).closest('button'); if (!b) return; const g = this.game, d = /** @type {HTMLElement} */ (b).dataset; b.blur();
+      if (d.unit) { const id = Number(d.unit); if (g.selected.length === 1 && g.selected[0] === id && !e.shiftKey) { const u = g.units.find((o) => o.id === id); if (u) g.view.lookAt(u.x, u.z, Math.min(g.view.goal.H, 1200)); } g.select([id], e.shiftKey); }
+      else if (d.level) for (const u of g.picked) g.session.order({ type: 'speed', unit: u.id, level: Number(d.level) });
+      else if (d.mode) { const m = /** @type {TorpedoMode} */ (d.mode); if (g.arm === 'torpedo' && g.mode === m && m === 'search') g.cyclePattern(); g.mode = m; if (g.arm !== 'torpedo') g.toggleArm('torpedo'); }
+      else if (d.arm) { const u = g.lead; if (d.arm === 'gun' && u?.gunAt && g.arm !== 'gun') g.session.order({ type: 'ceasefire', unit: u.id }); else g.toggleArm(/** @type {Arm} */ (d.arm)); }
+      else if (d.posture) for (const u of g.picked) g.session.order({ type: 'posture', unit: u.id, posture: /** @type {Posture} */ (d.posture) });
+      else if (d.radar !== undefined) { const on = !g.lead?.radar; for (const u of g.picked) g.session.order({ type: 'radar', unit: u.id, on }); }
+      else if (d.ping !== undefined && g.lead) g.session.order({ type: 'ping', unit: g.lead.id });
+      this.refresh();
+    });
+    this.clock.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (!b) return; b.blur(); if (b.dataset.sound !== undefined) { this.openMixer(!this.mixer.classList.contains('open')); return; } const r = Number(b.dataset.rate); if (r) { this.game.session.pause(false); this.game.session.speed(r); } else this.togglePause(); });
+    this.tag.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (b && this.game.fish !== null) this.game.session.order({ type: 'wake', weapon: this.game.fish, delay: Number(b.dataset.wake) }); });
+    this.mixer.addEventListener('input', (e) => { const i = /** @type {HTMLInputElement} */ (e.target); sound.setLevel(/** @type {'music' | 'effects'} */ (i.dataset.mix), Number(i.value) / 100); this.showMix(); });
+    // Letting go of the effects slider plays one, so you can hear what you chose.
+    this.mixer.addEventListener('change', (e) => { const i = /** @type {HTMLInputElement} */ (e.target); i.blur(); if (i.dataset.mix === 'effects') sound.play('order', { gain: 0.5 }); });
+    this.mixer.addEventListener('keydown', (e) => { if (e.key.startsWith('Arrow')) e.stopPropagation(); });
+    $(this.mixer, '[data-mute]').addEventListener('click', () => { sound.toggleMute(); this.showMix(); });
+    addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'm' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { sound.toggleMute(); this.showMix(); } });
+    addEventListener('pointerdown', (e) => { const t = /** @type {Element} */ (e.target); if (!t.closest('.mixer, .speaker')) this.openMixer(false); });
+    // The console has its own sounds; every other button taps.
+    root.addEventListener('click', (e) => { const b = /** @type {Element} */ (e.target).closest('button'); if (b && !b.closest('.console')) sound.play('tap', { gain: 0.6 }); });
+    this.showMix();
+    $(this.help, '.go').addEventListener('click', () => this.toggleHelp());
+    $(this.title, '[data-help]').addEventListener('click', () => this.toggleHelp());
+    $(this.end, '[data-again]').addEventListener('click', () => location.reload());
+  }
+
+  /** @param {boolean} on */
+  setVisible(on) { for (const n of [this.orders, this.log, this.clock, this.console]) n.style.display = on ? '' : 'none'; }
+  toggleHelp() { this.sound.play('panel', { gain: 0.8, rate: this.help.classList.toggle('open') ? 1 : 0.85 }); }
+  /** @param {boolean} on */
+  openMixer(on) { this.mixer.classList.toggle('open', on); $(this.clock, '.speaker').setAttribute('aria-expanded', String(on)); }
+  showMix() {
+    const l = this.sound.levels; flag($(this.clock, '.speaker'), 'off', l.muted); flag(this.mixer, 'off', l.muted); const m = $(this.mixer, '[data-mute]'); flag(m, 'on', !l.muted); m.setAttribute('aria-checked', String(!l.muted));
+    for (const i of /** @type {NodeListOf<HTMLInputElement>} */ (this.mixer.querySelectorAll('input'))) { const v = Math.round(l[/** @type {'music' | 'effects'} */ (i.dataset.mix)] * 100); i.value = String(v); i.style.setProperty('--v', `${v}%`); if (i.nextElementSibling) text(i.nextElementSibling, String(v)); }
+  }
+  togglePause() { const s = this.game.session.latest; if (s && this.game.session.welcome?.canPause) this.game.session.pause(!s.paused); }
+  /** Fits the console on narrow screens. */
+  resize() { const w = $(this.console, '.plate').scrollWidth || 1180; document.documentElement.style.setProperty('--s', String(Math.min(1, (innerWidth - 24) / w))); }
+
+  /** @param {{ title: string, brief: string }} mission @param {() => void} start */
+  open(mission, start) {
+    text($(this.title, '.lead b'), mission.title); text($(this.title, '.lead span'), mission.brief); text($(this.orders, 'h1'), mission.title);
+    $(this.title, '[data-start]').addEventListener('click', () => { this.title.classList.remove('open'); this.setVisible(true); start(); this.refresh(); this.resize(); }, { once: true });
+    if (!this.game.session.welcome?.canPause) $(this.clock, '.rate').remove();
+  }
+
+  /** @param {GameEvent} e */
+  handle(e) {
+    if (e.type === 'log') {
+      const p = el(`<p class="${e.level}"></p>`);
+      if (e.x !== undefined) { const b = document.createElement('button'); b.textContent = e.text; b.onclick = () => this.game.view.lookAt(e.x, e.z); p.append(b); } else p.textContent = e.text;
+      this.log.append(p); while (this.log.children.length > 7) this.log.firstElementChild?.remove();
+      setTimeout(() => p.classList.add('old'), 9000); setTimeout(() => p.remove(), 10200);
+    } else if (e.type === 'boom' && e.unit !== undefined) { const b = this.bays.find((o) => o.id === e.unit); if (b) { b.el.classList.remove('hit'); void b.el.offsetWidth; b.el.classList.add('hit'); } }
+  }
+
+  /** @param {number} dt */
+  update(dt) { this.placeTag(); this.wait -= dt; if (this.wait > 0 || this.game.menu) return; this.wait = 0.1; this.refresh(); }
+
+  placeTag() {
+    const g = this.game, w = g.fish === null ? undefined : g.session.weapons.find((o) => o.id === g.fish), on = w?.state === 'sleep';
+    this.tag.style.display = on ? 'flex' : 'none'; if (on && w) { const p = g.view.project(w.x, w.y, w.z); this.tag.style.left = `${p.x}px`; this.tag.style.top = `${p.y}px`; }
+  }
+
+  refresh() {
+    const g = this.game, s = g.session.latest; if (!s) return;
+    if (!this.bays.length) this.makeBays(s.units);
+    for (const b of this.bays) this.bay(b, g.units.find((u) => u.id === b.id));
+    const u = g.lead; if (u) { if (this.cls !== u.cls) this.makeArms(u.cls); this.helm(u); this.arms(u); }
+    this.goals(s.objectives);
+    const t = Math.floor(s.time); text($(this.clock, 'b'), `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`);
+    for (const b of /** @type {NodeListOf<HTMLElement>} */ (this.clock.querySelectorAll('[data-rate]'))) flag(b, 'on', s.paused ? b.dataset.rate === '0' : Number(b.dataset.rate) === s.scale);
+    this.pausedNote.style.display = s.paused && !this.end.classList.contains('open') ? 'block' : 'none';
+    if (s.result && !this.end.classList.contains('open')) this.finish(s.result, s.time, s.units);
+  }
+
+  /** @param {UnitView[]} units */
+  makeBays(units) {
+    this.bays = units.map((u, i) => { const n = el(`<button class="bay" data-unit="${u.id}"><span class="cap"><span>${u.name}</span><span class="key">${i + 1}</span></span>${profile(u.cls, `hp${u.id}`)}<dl><span class="num" data-kn></span><span data-info></span></dl></button>`); $(this.console, '.bays').append(n); return { id: u.id, cls: u.cls, name: u.name, el: n }; });
+  }
+  /** @param {{ id: number, cls: UnitClass, el: HTMLElement }} b @param {UnitView | undefined} u */
+  bay(b, u) {
+    flag(b.el, 'on', this.game.selected.includes(b.id)); flag(b.el, 'lost', !u); flag(b.el, 'hurt', !!u && u.hp < 0.995); /** @type {HTMLButtonElement} */ (b.el).disabled = !u;
+    $(b.el, '[data-hp]').setAttribute('width', String(Math.round((u?.hp ?? 0) * 160)));
+    text($(b.el, '[data-kn]'), u ? `${Math.round(u.v / KNOT)} kn` : ''); text($(b.el, '[data-info]'), !u ? 'Lost' : UNITS[u.cls].sub ? (u.depth < 2 ? 'Surfaced' : `−${Math.round(u.depth)} m`) : u.gunAt ? 'Firing' : u.hp < 0.995 ? `Hull ${Math.round(u.hp * 100)}%` : 'Hull intact');
+  }
+
+  /** @param {UnitView} u */
+  helm(u) {
+    const c = this.console, n = this.game.selected.length; text($(c, '[data-name]'), n > 1 ? `${n} vessels` : UNITS[u.cls].label); text($(c, '[data-role]'), n > 1 ? `led by ${u.name}` : UNITS[u.cls].role);
+    text($(c, '[data-kn]:not(.num)'), String(Math.round(u.v / KNOT))); text($(c, '[data-hdg]'), `${String(bearing(u.h)).padStart(3, '0')}°`);
+    const t = $(c, '.telegraph'); /** @type {HTMLElement} */ ($(t, '.lever')).style.transform = `translateX(calc(${u.level * 100}% + ${u.level * 4}px))`;
+    t.querySelectorAll('button').forEach((b, i) => flag(b, 'on', i === u.level));
+    c.querySelectorAll('.noise i').forEach((n2, i) => { flag(n2, 'lit', i < u.heard * 24); flag(n2, 'loud', i > 15); });
+  }
+
+  /** @param {UnitClass} cls */
+  makeArms(cls) {
+    this.cls = cls; const s = UNITS[cls], out = [], n = s.tubes, step = n > 2 ? 32 : 34;
+    if (n) {
+      const cols = 2, tube = (/** @type {number} */ i) => { const x = 15 + (i % cols) * step, y = n > 2 ? 15 + Math.floor(i / cols) * step : 30; return `<circle class="bore" cx="${x}" cy="${y}" r="13"/><circle class="load" cx="${x}" cy="${y}" r="13" pathLength="100" stroke-dasharray="100 100" transform="rotate(-90 ${x} ${y})"/><circle class="round" cx="${x}" cy="${y}" r="7.500"/>`; };
+      out.push(`<div class="fishwrap"><button class="arm" data-arm="torpedo"><span class="cap"><span>Torpedoes</span><span class="key">Q</span></span><svg class="tubes art" width="${cols * step}" height="62">${Array.from({ length: n }, (_, i) => tube(i)).join('')}</svg><span class="foot" data-foot></span></button>
+        <div class="modes">${/** @type {TorpedoMode[]} */ (['direct', 'search', 'wait']).map((m) => `<button data-mode="${m}">${ICON[m]}${MODE[m]}</button>`).join('')}</div></div>`);
+    }
+    if (s.sub) out.push(`<div class="cell stock grow"><div class="cap"><span>Torpedo room</span></div><svg width="${Math.ceil(s.torpedoes / 6) * 60}" height="60">${Array.from({ length: s.torpedoes }, (_, i) => `<path transform="translate(${Math.floor(i / 6) * 60} ${(i % 6) * 10})" d="M0 1l4 2h40q6 0 6 1.500t-6 1.500h-40l-4 2z"/>`).join('')}</svg><p data-stock></p></div>`);
+    if (s.missiles) out.push(`<button class="arm" data-arm="missile" style="width:${s.missiles > 8 ? 122 : 102}px"><span class="cap"><span>Missiles</span><span class="key">W</span></span>${rack(s.missiles, s.missiles > 8 ? 8 : s.missiles > 4 ? 4 : 2, s.missiles > 8 ? 9 : s.missiles > 4 ? 15 : 22)}<span class="foot" data-foot></span></button>`);
+    if (s.gun) out.push(`<button class="arm" data-arm="gun" style="width:108px"><span class="cap"><span>Gun</span><span class="key">E</span></span><svg class="art" width="84" height="40" viewBox="0 0 84 40"><path fill="currentColor" d="M6 10L20 6H33L42 13V17H80V21.500H42V26L33 33H20L6 29Z"/><path d="M80 12v14" stroke="currentColor" stroke-width="1.500"/></svg><span class="foot" data-foot></span></button>`);
+    if (s.buoys) out.push(`<button class="arm" data-arm="buoy" style="width:98px"><span class="cap"><span>Buoys</span><span class="key">R</span></span>${rack(s.buoys, s.buoys > 4 ? 5 : 4, 11).replaceAll('<rect', '<rect rx="5.500"')}<span class="foot" data-foot></span></button>`);
+    if (s.sams) out.push(`<div class="cell guard"><div class="cap"><span>Air defence</span><span class="key" data-sams></span></div><div class="cells">${rack(s.sams, 12, 9)}</div><div class="telegraph posture" role="group" aria-label="Air defence"><i class="lever"></i><button data-posture="hold">Hold</button><button data-posture="defend">Defend</button><button data-posture="free">Free</button></div></div>`);
+    out.push(`<div class="cell sense"><div class="cap"><span>${s.radar ? 'Sensors' : 'Sonar'}</span></div>${s.radar ? '<button class="switch" data-radar aria-label="Radar">Radar<i class="rocker"></i></button>' : ''}<button class="ping" data-ping><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" opacity=".3"/><circle cx="22" cy="22" r="13" opacity=".5"/><circle class="cool" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="0 100"/><circle class="core" cx="22" cy="22" r="6.500"/></svg><span>Ping<small data-ping-note>F</small></span></button></div>`);
+    $(this.console, '.arms').innerHTML = out.join(''); this.resize();
+  }
+
+  /** @param {UnitView} u */
+  arms(u) {
+    const c = this.console, g = this.game, s = UNITS[u.cls];
+    for (const b of /** @type {NodeListOf<HTMLButtonElement>} */ (c.querySelectorAll('.arm'))) {
+      const arm = /** @type {Arm} */ (b.dataset.arm), left = arm === 'torpedo' ? u.torpedoes : arm === 'missile' ? u.missiles : arm === 'buoy' ? u.buoys : 1; flag(b, 'on', g.arm === arm); b.disabled = left <= 0;
+      const foot = $(b, '[data-foot]');
+      if (arm === 'torpedo') {
+        b.querySelectorAll('.load').forEach((n, i) => n.setAttribute('stroke-dasharray', `${Math.round((u.tubes[i] ?? 0) * 100)} 100`)); b.querySelectorAll('.round').forEach((n, i) => { /** @type {SVGElement} */ (n).style.opacity = (u.tubes[i] ?? 0) >= 1 ? '1' : '0'; });
+        text(foot, g.arm === 'torpedo' && g.mode === 'search' ? PATTERN[g.pattern] : s.sub ? `${u.tubes.filter((t) => t >= 1).length} loaded` : `${u.torpedoes} left`); const wrap = b.parentElement; if (wrap) { wrap.classList.add('fish'); flag(wrap, 'armed', g.arm === 'torpedo'); }
+      } else if (arm === 'gun') text(foot, u.gunAt ? 'Cease fire' : 'Ready');
+      else { b.querySelectorAll('rect').forEach((n, i) => flag(n, 'empty', i >= left)); text(foot, left ? `${left} left` : 'Empty'); }
+    }
+    for (const b of /** @type {NodeListOf<HTMLElement>} */ (c.querySelectorAll('[data-mode]'))) flag(b, 'on', b.dataset.mode === g.mode);
+    if (s.sams) { c.querySelectorAll('.guard rect').forEach((n, i) => flag(n, 'empty', i >= u.sams)); text($(c, '[data-sams]'), `${u.sams} SAM`); const at = ['hold', 'defend', 'free'].indexOf(u.posture); /** @type {HTMLElement} */ ($(c, '.posture .lever')).style.transform = `translateX(calc(${at * 100}% + ${at * 4}px))`; c.querySelectorAll('[data-posture]').forEach((b, i) => flag(b, 'on', i === at)); }
+    if (s.sub) { c.querySelectorAll('.stock path').forEach((n, i) => flag(n, 'empty', i >= u.torpedoes)); text($(c, '[data-stock]'), u.torpedoes ? `${u.torpedoes} on board` : 'Empty'); }
+    if (s.radar) flag($(c, '[data-radar]'), 'on', u.radar);
+    const ping = /** @type {HTMLButtonElement} */ ($(c, '[data-ping]')); ping.disabled = u.pingIn > 0; $(ping, '.cool').setAttribute('stroke-dasharray', `${Math.round((u.pingIn / PING.cooldown) * 100)} 100`); text($(ping, '[data-ping-note]'), u.pingIn > 0 ? `${Math.ceil(u.pingIn)} s` : 'F');
+  }
+
+  /** @param {Objective[]} list */
+  goals(list) { const k = JSON.stringify(list); if (k === this.goalKey) return; this.goalKey = k; $(this.orders, 'ul').innerHTML = list.map((o) => `<li class="${o.state}">${ICON[o.state]}<span>${o.text}</span></li>`).join(''); }
+
+  /** @param {'win' | 'lose'} result @param {number} time @param {UnitView[]} units */
+  finish(result, time, units) {
+    const n = units.length; text($(this.end, 'h2'), result === 'win' ? 'The strait is open' : 'Your group is lost');
+    text($(this.end, '[data-a]'), result === 'win' ? `Every hostile vessel is down after ${Math.round(time / 60)} minutes.` : `The hostile group held out for ${Math.round(time / 60)} minutes.`);
+    text($(this.end, '[data-b]'), result === 'win' ? (n === 3 ? 'All three of your vessels are coming home.' : `${n} of your 3 vessels ${n === 1 ? 'is' : 'are'} coming home.`) : 'Slower speeds are quieter, and buoys find submarines before they find you.');
+    this.end.classList.add('open');
+  }
+}

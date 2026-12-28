@@ -1,0 +1,131 @@
+import { SNAPSHOT_EVERY, TICK } from '../shared/config.js';
+import { clamp, dist } from '../shared/math.js';
+import { contactView, loudness } from './sensors.js';
+import { World } from './world.js';
+/** @import { ClientMessage, ServerMessage, Side, Snapshot, UnitView, WeaponView } from '../shared/types.js' */
+/** @import { Mission } from './missions/index.js' */
+/** @import { Unit } from './world.js' */
+/** @import { Weapon } from './weapons.js' */
+
+/**
+ * @typedef {object} Player
+ * @property {Side} side
+ * @property {(msg: ServerMessage) => void} send
+ * @property {Map<number, number>} paths  Last course version sent per unit.
+ */
+
+/**
+ * One running game. It hosts the same way in a browser worker for the campaign and in
+ * Node for online play; only the send function differs. Players receive what their side
+ * can sense and nothing else.
+ */
+export class Match {
+  /** @param {Mission} mission @param {{ solo: boolean, seed?: number }} opts */
+  constructor(mission, opts) {
+    this.mission = mission;
+    this.solo = opts.solo;
+    this.world = new World(mission, opts.seed ?? 1);
+    /** @type {Set<Player>} */
+    this.players = new Set();
+    this.paused = false;
+    this.scale = 1;
+    this.tick = 0;
+    this.debt = 0;
+    /** @type {Record<Side, 'win' | 'lose' | null>} */
+    this.result = { blue: null, red: null };
+  }
+
+  /** @param {(msg: ServerMessage) => void} send @returns {Player | null} null when both sides are taken */
+  join(send) {
+    const taken = new Set([...this.players].map((p) => p.side));
+    /** @type {Side | null} */
+    const side = !taken.has('blue') ? 'blue' : !this.solo && !taken.has('red') ? 'red' : null;
+    if (!side) { send({ t: 'full' }); return null; }
+    /** @type {Player} */
+    const p = { side, send, paths: new Map() };
+    this.players.add(p);
+    this.world.auto[side] = false;
+    const m = this.mission;
+    send({ t: 'welcome', side, map: m.map, mission: { id: m.id, title: m.title, brief: m.brief }, canPause: this.solo });
+    send(this.snapshot(p, []));
+    return p;
+  }
+
+  /** The computer takes over an abandoned side. @param {Player} p */
+  leave(p) { this.players.delete(p); if (!this.solo) this.world.auto[p.side] = true; }
+
+  /** @param {Player} p @param {ClientMessage} msg */
+  receive(p, msg) {
+    if (msg.t === 'cmd') this.world.command(p.side, msg.cmd);
+    else if (msg.t === 'pause' && this.solo) this.paused = !!msg.on;
+    else if (msg.t === 'scale' && this.solo) this.scale = clamp(Math.round(msg.scale), 1, 4);
+  }
+
+  /** Runs as many fixed steps as real time asks for. @param {number} seconds */
+  advance(seconds) {
+    if (!this.paused) {
+      this.debt = Math.min(this.debt + seconds * this.scale, 0.5 * this.scale);
+      while (this.debt >= TICK) { this.debt -= TICK; this.world.step(); this.tick++; if (this.tick % SNAPSHOT_EVERY === 0) this.broadcast(); }
+    } else this.broadcast();
+  }
+
+  broadcast() {
+    this.judge();
+    const box = this.world.outbox;
+    this.world.outbox = { blue: [], red: [] };
+    for (const p of this.players) p.send(this.snapshot(p, box[p.side]));
+  }
+
+  judge() {
+    for (const side of /** @type {Side[]} */ (['blue', 'red'])) {
+      if (this.result[side]) continue;
+      if (!this.world.of(side).length) this.result[side] = 'lose';
+      else if (this.mission.goals[side].every((g) => g.optional || g.check(this.world) === 'done')) this.result[side] = 'win';
+    }
+  }
+
+  /** @param {Player} p @param {import('../shared/types.js').GameEvent[]} events @returns {Snapshot} */
+  snapshot(p, events) {
+    const w = this.world, result = this.result[p.side];
+    return {
+      t: 'snap', time: w.time, paused: this.paused, scale: this.scale, events, result,
+      units: w.of(p.side).map((u) => {
+        const v = unitView(u);
+        if (p.paths.get(u.id) !== u.pathV) { p.paths.set(u.id, u.pathV); v.path = u.path.filter((_, i, a) => i % 3 === 0 || i === a.length - 1); }
+        return v;
+      }),
+      contacts: [...w.contacts[p.side].values()].map((c) => contactView(w, c)),
+      weapons: w.weapons.filter((o) => o.side === p.side || this.senses(p.side, o)).map((o) => weaponView(o, o.side === p.side)),
+      objectives: this.mission.goals[p.side].map((g) => {
+        const s = g.check(w); return { text: g.text, state: s === 'open' && g.optional && result === 'win' ? 'done' : s };
+      }),
+    };
+  }
+
+  /** @param {Side} side @param {Weapon} o */
+  senses(side, o) {
+    if (o.kind === 'buoy' || o.state === 'sleep') return false;
+    return this.world.units.some((u) => u.side === side && dist(u, o) < (o.kind === 'torpedo' ? 2500 : u.radar ? 4200 : 1600));
+  }
+}
+
+/** @param {Unit} u @returns {UnitView} */
+function unitView(u) {
+  return {
+    id: u.id, cls: u.cls, name: u.name, x: u.x, z: u.z, h: u.h, v: u.v, depth: u.depth, depthOrder: u.depthOrder, hp: Math.max(0, u.hp / u.spec.hp),
+    level: u.level, radar: u.radar, posture: u.posture, tubes: u.tubes, torpedoes: u.torpedoes, missiles: u.missiles, sams: u.sams, buoys: u.buoys,
+    gunAt: u.gun ? { x: u.gun.x, z: u.gun.z } : null, pingIn: Math.max(0, u.cd.ping), heard: clamp(loudness(u) / 1.2, 0, 1),
+  };
+}
+
+/** @param {Weapon} o @param {boolean} own @returns {WeaponView} */
+function weaponView(o, own) {
+  /** @type {WeaponView} */
+  const v = { id: o.id, kind: o.kind, own, x: o.x, z: o.z, h: o.h, y: o.y, state: own || o.kind !== 'torpedo' ? o.state : 'run' };
+  if (own) {
+    v.fuel = o.left / o.full;
+    if (o.kind === 'torpedo') { v.mode = o.mode; v.path = (o.path ?? []).filter((_, i, a) => i % 3 === 0 || i === a.length - 1).slice(0, 60); }
+    if (o.kind === 'buoy') v.hears = o.hears;
+  }
+  return v;
+}

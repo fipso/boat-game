@@ -1,0 +1,178 @@
+import { BUOY, DEPTH_STOPS, FIX_ERROR, MISSILE_DEPTH, TORPEDO, UNITS } from '../shared/config.js';
+import { bend, createNav, planCourse, searchPattern } from '../shared/course.js';
+import { clamp, dist, headingTo } from '../shared/math.js';
+/** @import { ContactView, SearchPattern, TorpedoMode, UnitView, Vec2, WeaponView } from '../shared/types.js' */
+/** @import { Session } from './net.js' */
+/** @import { World3D } from './view/world3d.js' */
+/** @import { Terrain } from '../shared/terrain.js' */
+
+/** @typedef {'torpedo' | 'missile' | 'gun' | 'buoy'} Arm */
+/** @typedef {{ unit: UnitView, path: Vec2[], end: Vec2 & { h: number } }} Plan */
+
+/** What the player has selected and is about to do. Input writes it; the overlay and HUD read it. */
+export class Game {
+  /** @param {Session} session @param {World3D} view @param {Terrain} terrain */
+  constructor(session, view, terrain) {
+    this.session = session; this.view = view; this.terrain = terrain;
+    this.nav = createNav(terrain);
+    /** Selected vessels, first one leads. @type {number[]} */
+    this.selected = [];
+    /** Selected torpedo. @type {number | null} */
+    this.fish = null;
+    /** @type {Arm | null} */
+    this.arm = null;
+    /** @type {TorpedoMode} */
+    this.mode = 'search';
+    /** @type {SearchPattern} */
+    this.pattern = 'snake';
+    this.mouse = { x: 0, y: 0, over: false };
+    /** Point pressed while aiming a torpedo; dragging from it bends the path. @type {Vec2 | null} */
+    this.pinned = null;
+    /** Order being dragged out with the right button. @type {{ to: Vec2, h: number | null, queue: boolean } | null} */
+    this.moving = null;
+    /** @type {Plan[]} */
+    this.plans = [];
+    /** Depth being dragged on a submarine. @type {{ id: number, depth: number } | null} */
+    this.diving = null;
+    /** @type {{ x0: number, y0: number, x1: number, y1: number } | null} */
+    this.box = null;
+    /** @type {{ x: number, z: number, r: number, t: number }[]} */
+    this.pings = [];
+    this.menu = true;
+  }
+
+  get units() { return this.session.units; }
+  /** @returns {UnitView[]} */
+  get picked() { return this.selected.map((id) => this.units.find((u) => u.id === id)).filter((u) => u !== undefined); }
+  /** @returns {UnitView | undefined} */
+  get lead() { return this.picked[0]; }
+
+  /** @param {number[]} ids @param {boolean} [add] */
+  select(ids, add = false) {
+    this.fish = null;
+    this.selected = add ? [...new Set([...this.selected, ...ids])] : ids;
+    if (this.arm && !this.shooter()) this.disarm();
+  }
+  /** Drops anything that no longer exists. */
+  prune() {
+    this.selected = this.selected.filter((id) => this.units.some((u) => u.id === id));
+    if (this.fish !== null && !this.session.weapons.some((w) => w.id === this.fish)) this.fish = null;
+    if (!this.selected.length && this.fish === null && this.units.length && !this.menu) this.selected = [this.units[0].id];
+  }
+
+  /** @param {UnitView} u @param {Arm} arm */
+  carries(u, arm) { const s = UNITS[u.cls]; return arm === 'torpedo' ? s.tubes > 0 : arm === 'missile' ? s.missiles > 0 : arm === 'gun' ? s.gun > 0 : s.buoys > 0; }
+  /** The selected vessel that will fire. @param {Arm | null} [arm] @returns {UnitView | undefined} */
+  shooter(arm = this.arm) {
+    if (!arm) return undefined;
+    const can = this.picked.filter((u) => this.carries(u, arm));
+    return can.find((u) => (arm === 'torpedo' ? u.tubes.some((t) => t >= 1) : arm === 'missile' ? u.missiles > 0 : arm === 'buoy' ? u.buoys > 0 : true)) ?? can[0];
+  }
+  /** @param {Arm} arm */
+  toggleArm(arm) {
+    if (this.arm === arm) return this.disarm();
+    if (!this.shooter(arm)) { const u = this.units.find((o) => this.carries(o, arm)); if (!u) return; this.select([u.id]); }
+    this.arm = arm; this.pinned = null; this.fish = null;
+  }
+  disarm() { this.arm = null; this.pinned = null; }
+  cycleMode() { this.mode = this.mode === 'direct' ? 'search' : this.mode === 'search' ? 'wait' : 'direct'; }
+  cyclePattern() { this.pattern = this.pattern === 'snake' ? 'circle' : this.pattern === 'circle' ? 'spiral' : 'snake'; }
+
+  /** @param {UnitView} u @param {Arm} arm */
+  range(u, arm) { const s = UNITS[u.cls]; return arm === 'torpedo' ? TORPEDO.range : arm === 'missile' ? s.missileRange : arm === 'gun' ? s.gun : BUOY.range; }
+
+  // ---- hit tests in screen space
+
+  /** @param {number} x @param {number} y @returns {UnitView | undefined} */
+  unitAt(x, y) {
+    let best, bd = Infinity;
+    for (const u of this.units) {
+      const px = (UNITS[u.cls].length / this.view.cam.H) * this.view.height, reach = Math.max(20, px * 0.5);
+      for (const y0 of UNITS[u.cls].sub ? [-u.depth, 0] : [0]) { const p = this.view.project(u.x, y0, u.z), d = Math.hypot(p.x - x, p.y - y); if (d < reach && d < bd) { bd = d; best = u; } }
+    }
+    return best;
+  }
+  /** @param {number} x @param {number} y @returns {ContactView | undefined} */
+  contactAt(x, y) {
+    let best, bd = 26;
+    for (const c of this.session.contacts) { const p = this.view.project(c.x, 0, c.z), d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = c; } }
+    return best;
+  }
+  /** @param {number} x @param {number} y @returns {WeaponView | undefined} */
+  fishAt(x, y) {
+    return this.session.weapons.find((w) => { if (!w.own || w.kind !== 'torpedo') return false; const p = this.view.project(w.x, w.y, w.z); return Math.hypot(p.x - x, p.y - y) < 18; });
+  }
+
+  // ---- planning
+
+  /** Destination per vessel, keeping the group's shape. @param {Vec2} to @param {number | null} h @returns {{ unit: UnitView, to: Vec2 }[]} */
+  formation(to, h) {
+    const g = this.picked; if (!g.length) return [];
+    const dir = h ?? headingTo(g[0], to), slots = [[0, 0], [-190, 230], [-190, -230]];
+    return g.map((unit, i) => { const [f, s] = slots[i % 3]; return { unit, to: { x: to.x + Math.cos(dir) * f - Math.sin(dir) * s, z: to.z + Math.sin(dir) * f + Math.cos(dir) * s } }; });
+  }
+  /** Recomputes the preview while the right button is held. */
+  plan() {
+    const m = this.moving; if (!m) { this.plans = []; return; }
+    this.plans = this.formation(m.to, m.h).map(({ unit, to }) => {
+      const route = m.queue ? this.session.paths.get(unit.id) : undefined, last = route && route.length > 1 ? route[route.length - 1] : null;
+      const from = last && route ? { ...last, h: headingTo(route[route.length - 2], last) } : unit;
+      return { unit, ...planCourse(this.nav, from, to, UNITS[unit.cls].turnRadius, m.h) };
+    });
+  }
+  commitMove() {
+    const m = this.moving; if (!m) return;
+    for (const { unit, to } of this.formation(m.to, m.h)) {
+      this.session.order({ type: 'move', unit: unit.id, x: to.x, z: to.z, h: m.h, queue: m.queue });
+      const p = this.plans.find((o) => o.unit.id === unit.id); if (p) this.session.paths.set(unit.id, (m.queue ? this.session.paths.get(unit.id) ?? [] : []).concat(p.path.filter((_, i) => i % 3 === 0)));
+    }
+    this.moving = null; this.plans = [];
+  }
+
+  /** Path of the torpedo being aimed: a curve to the pinned point, then what its mode does there. */
+  torpedoPlan() {
+    const u = this.shooter('torpedo'); if (!u) return null;
+    const cur = this.view.ground(this.mouse.x, this.mouse.y), end = this.pinned ?? cur, mid = { x: (u.x + end.x) / 2, z: (u.z + end.z) / 2 };
+    const pull = this.pinned ? { x: cur.x - end.x, z: cur.z - end.z } : { x: 0, z: 0 };
+    const path = bend(u, end, { x: mid.x + pull.x * 1.7, z: mid.z + pull.z * 1.7 }), n = path.length, h = headingTo(path[n - 2], path[n - 1]);
+    let length = 0; for (let i = 1; i < n; i++) length += dist(path[i - 1], path[i]);
+    return { unit: u, path, end: path[n - 1], h, length, after: this.mode === 'search' ? searchPattern(path[n - 1], h, this.pattern) : [] };
+  }
+
+  /** Fires the armed weapon at a screen position. @param {number} x @param {number} y @param {boolean} keep */
+  fire(x, y, keep) {
+    const u = this.shooter(), c = this.contactAt(x, y), p = c ?? this.view.ground(x, y); if (!u || !this.arm) return;
+    if (this.arm === 'torpedo') { const t = this.torpedoPlan(); if (t) this.session.order({ type: 'torpedo', unit: t.unit.id, path: t.path, mode: this.mode, pattern: this.pattern }); }
+    else if (this.arm === 'missile') this.session.order({ type: 'missile', unit: u.id, x: p.x, z: p.z, contact: c?.id ?? null });
+    else if (this.arm === 'gun') this.session.order({ type: 'gun', unit: u.id, x: p.x, z: p.z, contact: c?.id ?? null });
+    else this.session.order({ type: 'buoy', unit: u.id, x: p.x, z: p.z });
+    this.pinned = null; if (!keep && this.arm !== 'buoy' && this.arm !== 'missile') this.disarm();
+  }
+
+  /** Right click on an enemy: every selected vessel uses the weapon that suits the target. @param {ContactView} c */
+  attack(c) {
+    for (const u of this.picked) {
+      const s = UNITS[u.cls], d = dist(u, c), T = (d / TORPEDO.speed) * 0.75, aim = { x: c.x + Math.cos(c.h) * c.v * T, z: c.z + Math.sin(c.h) * c.v * T };
+      if (c.domain !== 'sub' && s.gun && d < s.gun && c.err < 300) this.session.order({ type: 'gun', unit: u.id, x: c.x, z: c.z, contact: c.id });
+      else if (c.domain !== 'sub' && u.missiles && d < s.missileRange && (!s.sub || u.depth <= MISSILE_DEPTH)) this.session.order({ type: 'missile', unit: u.id, x: c.x, z: c.z, contact: c.id });
+      else if (u.torpedoes) this.session.order({ type: 'torpedo', unit: u.id, path: bend(u, { x: u.x + (aim.x - u.x) * 0.85, z: u.z + (aim.z - u.z) * 0.85 }, { x: (u.x + aim.x) / 2, z: (u.z + aim.z) / 2 }), mode: 'search', pattern: 'snake' });
+    }
+  }
+
+  // ---- diving
+
+  /** Pixels per metre on the depth line. True to the camera up close, never too short to use. */
+  get depthScale() { const a = this.view.project(this.view.cam.x, 0, this.view.cam.z), b = this.view.project(this.view.cam.x, -100, this.view.cam.z); return Math.max((b.y - a.y) / 100, 0.72); }
+  /** Deepest the submarine can go where it is now. @param {UnitView} u */
+  floor(u) { return clamp(-this.terrain.height(u.x, u.z) - 12, 0, UNITS[u.cls].maxDepth); }
+  /** @param {UnitView} u @param {number} y screen position of the cursor */
+  diveTo(u, y) {
+    const top = this.view.project(u.x, 0, u.z).y, k = this.depthScale; let d = clamp((y - top) / k, 0, this.floor(u));
+    const snap = DEPTH_STOPS.find((s) => Math.abs(s.depth - d) * k < 9); if (snap && snap.depth <= this.floor(u)) d = snap.depth;
+    this.diving = { id: u.id, depth: d };
+  }
+
+  /** @param {ContactView} c */
+  isFixed(c) { return c.err <= FIX_ERROR + 15; }
+}
+
