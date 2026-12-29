@@ -1,7 +1,7 @@
 import { UNITS } from '../../shared/config.js';
 import { AMBER, ARMS, BLACK, block, closeIn, DARK, dome, fin, FIN, GLASS, gun, HAZE, helicopter, Kit, lid, ORANGE, PALE, PLAIN, panel, post, pressureHull, sail, scanner, screw, SHINE, SOOT, tube, WHITE } from './parts.js';
 /** @import * as THREE from 'three' */
-/** @import { UnitClass } from '../../shared/types.js' */
+/** @import { ShipClass } from '../../shared/types.js' */
 /** @import { P3 } from './parts.js' */
 
 /**
@@ -18,7 +18,7 @@ const STEEL = 0x8e9ca0;
 
 /** @param {Kit} k @param {number} x @param {number} s @returns {Mount} */
 function gunAt(k, x, s) { k.ring(x, 0, 4.9 * s, 0.3); return { kind: 'gun', geo: gun(s), at: [x, k.deck(x).y - 0.1, 0], rest: 0, reach: 11.5 * s, lift: 2.6 * s }; }
-/** Those at the side point outwards, those behind the bridge point aft. @param {Kit} k @param {UnitClass} cls @returns {Mount[]} */
+/** Those at the side point outwards, those behind the bridge point aft. @param {Kit} k @param {ShipClass} cls @returns {Mount[]} */
 function turrets(k, cls) {
   const geo = closeIn();
   return UNITS[cls].turrets.map(([x, z, y]) => { k.ring(x, z, 2.2, 0.22, AMBER, y); return { kind: 'turret', geo, at: [x, y, z], rest: z ? (Math.sign(z) * Math.PI) / 2 : x < -10 ? Math.PI : 0, reach: 3.7, lift: 2.1 }; });
@@ -137,8 +137,8 @@ function dieselSub() {
   return { ...k.done(), mounts: [], sub: true, sits: 1.8, from: {} };
 }
 
-/** @type {Partial<Record<UnitClass, Model>>} */
+/** @type {Partial<Record<ShipClass, Model>>} */
 const cache = {};
 const build = { destroyer, frigate, corvette, attackSub, dieselSub };
-/** @param {UnitClass} cls @returns {Model} */
+/** @param {ShipClass} cls @returns {Model} */
 export const model = (cls) => (cache[cls] ??= build[cls]());

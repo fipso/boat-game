@@ -1,4 +1,4 @@
-/** @import { Station, UnitClass, UnitSpec } from './types.js' */
+/** @import { FortClass, Station, UnitClass, UnitSpec } from './types.js' */
 
 /** Distances are compressed ten to one: 1 km on the display is 100 world metres. */
 export const DISPLAY_SCALE = 10;
@@ -25,6 +25,14 @@ export const DEPTH_STOPS = [
   { name: 'Below layer', depth: 160 },
   { name: 'Deep', depth: 280 },
 ];
+
+/** @type {import('./types.js').ShellSpec} Three coastal guns firing together. They outrange every ship's gun, but the shells are long in the air, so a ship that keeps turning is hard to hit. */
+const ARTILLERY = { salvo: 3, cooldown: 7, shell: 290, spread: 260, tighten: 0.86, minSpread: 62, damage: 4 };
+/** A camp on land. It fights on its own, see server/forts.js. @param {Partial<UnitSpec> & { label: string, role: string, hp: number, reach: number }} o @returns {UnitSpec} */
+const camp = (o) => ({
+  sub: false, land: true, length: 88, beam: 66, knots: 0, accel: 0, turnRadius: 0, noise: 0, sonar: 0, radar: 0, maxDepth: 0, tubes: 0, torpedoes: 0,
+  missiles: 0, volley: 0, missileRange: 0, sams: 0, turrets: [], gun: 0, buoys: 0, crew: { attack: 0, sonar: 0, dodge: 0, follow: 0 }, ...o,
+});
 
 /** @type {Record<UnitClass, UnitSpec>} */
 export const UNITS = {
@@ -53,7 +61,15 @@ export const UNITS = {
     noise: 0.5, sonar: 3600, radar: 0, maxDepth: 260, tubes: 4, torpedoes: 10, missiles: 0, volley: 0, missileRange: 0, sams: 0, turrets: [], gun: 0, buoys: 0,
     crew: { attack: 1, sonar: 0, dodge: 1, follow: 1 },
   },
+  flak: camp({ label: 'Anti-air guns', role: 'Close air defence', hp: 90, radar: 4200, turrets: [[21, -17, 0.3], [21, 17, 0.3], [-13, -21, 0.3], [-13, 21, 0.3]], reach: 1000 }),
+  samSite: camp({ label: 'SAM site', role: 'Area air defence', hp: 90, radar: 6200, sams: 12, reach: 3800 }),
+  battery: camp({ label: 'Artillery battery', role: 'Coastal guns', hp: 120, radar: 4600, gun: 3600, shell: ARTILLERY, reach: 3600 }),
+  torpedoPost: camp({ label: 'Torpedo battery', role: 'Shore torpedoes', hp: 90, sonar: 3000, tubes: 4, torpedoes: 12, reach: 3200 }),
 };
+/** @param {UnitClass} cls @returns {cls is FortClass} */
+export const isFort = (cls) => !!UNITS[cls].land;
+/** Name of a class in the middle of a sentence. @param {UnitClass} cls */
+export const inText = (cls) => UNITS[cls].label.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
 
 export const TORPEDO = {
   speed: 74, range: 11000, turn: 0.55, seeker: 780, cone: 0.72, arm: 180, damage: 62, reload: 16,

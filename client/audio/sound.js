@@ -1,4 +1,4 @@
-import { DEPTH_STOPS, FIX_ERROR, KNOT, UNITS } from '../../shared/config.js';
+import { DEPTH_STOPS, FIX_ERROR, isFort, KNOT, UNITS } from '../../shared/config.js';
 import { clamp, dist, lerp, smoothstep } from '../../shared/math.js';
 import { RATE } from './dsp.js';
 import { Music, roomFor } from './music.js';
@@ -125,7 +125,7 @@ export class Sound {
         else this.at('dirt', /** @type {any} */ (e), { gain: 0.8, floor: 0.1 }); break;
       case 'splash': if (e.land) this.at('dirt', /** @type {any} */ (e), { gain: 0.4 }); else this.at('splash', /** @type {any} */ (e), { gain: 0.55 * (e.size ?? 1) }); break;
       case 'launch': this.at(e.kind === 'torpedo' ? 'tube' : e.kind === 'sam' ? 'sam' : 'launch', /** @type {any} */ (e), { gain: e.kind === 'sam' ? 0.7 : 0.95, floor: 0.1 }); if (e.kind === 'sam') this.heat = 22; break;
-      case 'shell': if (e.kind === 'buoy') { this.at('thunk', /** @type {any} */ (e), { gain: 0.8, floor: 0.1 }); this.at('plop', { x: e.tx, z: e.tz }, { gain: 0.8, delay: e.T / (s.latest?.scale ?? 1) }); } else { this.at('gun', /** @type {any} */ (e), { gain: 0.8, floor: 0.06 }); if (near) this.heat = Math.max(this.heat, 12); } break;
+      case 'shell': if (e.kind === 'buoy') { this.at('thunk', /** @type {any} */ (e), { gain: 0.8, floor: 0.1 }); this.at('plop', { x: e.tx, z: e.tz }, { gain: 0.8, delay: e.T / (s.latest?.scale ?? 1) }); } else { this.at('gun', /** @type {any} */ (e), e.heavy ? { gain: 1, floor: 0.14, rate: 0.62, every: 0.15 } : { gain: 0.8, floor: 0.06 }); if (near) this.heat = Math.max(this.heat, 12); } break;
       case 'turret': this.at('turret', /** @type {any} */ (e), { gain: 0.6, floor: 0.1, every: 0.2 }); this.heat = 22; break;
       case 'decoy': this.at('fizz', /** @type {any} */ (e), { gain: 0.6, floor: 0.12 }); break;
       case 'ping': this.at(e.own === s.welcome?.side ? 'ping' : 'pingFoe', /** @type {any} */ (e), { gain: 0.8, floor: 0.3, every: 0.4 }); break;
@@ -218,7 +218,7 @@ export class Sound {
     const sum = () => ({ level: 0, pan: 0, rate: 0 }), engine = sum(), wash = sum(), rocket = sum(), screw = sum();
     const add = (/** @type {ReturnType<typeof sum>} */ t, /** @type {number} */ g, /** @type {number} */ pan, /** @type {number} */ rate) => { t.level += g; t.pan += pan * g; t.rate += rate * g; };
     for (const v of [...s.units, ...s.contacts]) {
-      if (!v.cls || ('err' in v && v.err > FIX_ERROR + 15)) continue;
+      if (!v.cls || isFort(v.cls) || ('err' in v && v.err > FIX_ERROR + 15)) continue;
       const spec = UNITS[v.cls], p = this.place(v.x, v.z), load = clamp(v.v / (spec.knots * KNOT), 0, 1), dry = 1 - smoothstep(3, 14, v.depth), heft = (150 / spec.length) ** 0.35;
       add(engine, p.gain * (0.12 + 0.5 * load) * (spec.sub ? 0.25 + 0.35 * u : dry), p.pan, (0.72 + 0.7 * load) * heft); add(wash, p.gain * load ** 1.4 * 0.75 * dry, p.pan, 0.85 + 0.35 * load);
     }

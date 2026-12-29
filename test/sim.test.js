@@ -15,7 +15,7 @@ import { arena, run } from './arena.js';
 test('every unit spawns in water it can float in', () => {
   for (const m of Object.values(missions)) {
     const w = new World(m);
-    for (const u of w.units) assert.ok(w.terrain.height(u.x, u.z) < -DRAFT - u.depth, `${m.id} ${u.name} at ${w.terrain.height(u.x, u.z).toFixed(0)} m`);
+    for (const u of [...w.of('blue'), ...w.of('red')]) assert.ok(w.terrain.height(u.x, u.z) < -DRAFT - u.depth, `${m.id} ${u.name} at ${w.terrain.height(u.x, u.z).toFixed(0)} m`);
   }
 });
 
@@ -102,7 +102,7 @@ test('a computer battle stays sane and draws blood', () => {
     for (const [i, u] of w.of('blue').entries()) u.ai = { patrol: [{ x: -1500, z: 1000 + i * 300 }, { x: 4600, z: -2200 + i * 300 }], leg: -1, next: 0, evade: 0, strike: 0 };
     run(w, 15 * 60);
     for (const o of [...w.units, ...w.weapons]) assert.ok(Number.isFinite(o.x + o.z + o.h), 'position is not a number');
-    lost += 6 - w.units.length;
+    lost += 6 - w.of('blue').length - w.of('red').length;
   }
   assert.ok(lost >= 3, `only ${lost} vessels lost in three battles`);
 });

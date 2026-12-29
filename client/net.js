@@ -1,5 +1,5 @@
 import { angleDiff, lerp } from '../shared/math.js';
-/** @import { ClientMessage, Command, ContactView, GameEvent, ServerMessage, Snapshot, UnitView, Vec2, WeaponView, Welcome } from '../shared/types.js' */
+/** @import { ClientMessage, Command, ContactView, FortView, GameEvent, ServerMessage, Snapshot, UnitView, Vec2, WeaponView, Welcome } from '../shared/types.js' */
 
 /**
  * The client never talks to the simulation directly. It holds a transport, and it cannot
@@ -54,6 +54,8 @@ export class Session {
     /** Interpolated picture for this frame. */
     /** @type {UnitView[]} */
     this.units = [];
+    /** @type {FortView[]} */
+    this.forts = [];
     /** @type {ContactView[]} */
     this.contacts = [];
     /** @type {WeaponView[]} */
@@ -102,7 +104,7 @@ export class Session {
     let a = this.buffer[0], b = a;
     for (const s of this.buffer) { if (s.time <= this.time) { a = s; b = s; if (s.events.length) { events.push(...s.events); s.events = []; } } else { b = s; break; } }
     const k = b.time > a.time ? Math.min(1, Math.max(0, (this.time - a.time) / (b.time - a.time))) : 1;
-    this.units = blend(a.units, b.units, k);
+    this.units = blend(a.units, b.units, k); this.forts = b.forts;
     this.contacts = blend(a.contacts, b.contacts, k);
     this.weapons = blend(a.weapons, b.weapons, k);
     return events;

@@ -15,7 +15,7 @@ import { clamp, noise, rng, smoothstep, TAU } from './math.js';
  * @property {number} size
  * @property {Island[]} islands
  * @property {(x: number, z: number) => number} height  Metres above sea level, negative is water.
- * @property {(a: Vec2, b: Vec2, top?: number) => boolean} blocked  Land hides b from a ship's masts at a. `top` is how high b reaches.
+ * @property {(a: Vec2, b: Vec2, top?: number, eye?: number) => boolean} blocked  Land hides b from a. `eye` is how high a looks out from and `top` how high b reaches, both a ship's masts unless given.
  * @property {(a: Vec2, b: Vec2) => boolean} muffled    Land keeps the sound of b from a.
  */
 
@@ -88,5 +88,5 @@ export function createTerrain(map) {
     return false;
   }
 
-  return { size: map.size, islands, height, blocked: (a, b, top = MAST) => crosses(a, MAST, b, Math.max(MAST, top)), muffled: (a, b) => crosses(a, 0, b, 0) };
+  return { size: map.size, islands, height, blocked: (a, b, top = MAST, eye = MAST) => crosses(a, Math.max(MAST, eye), b, Math.max(MAST, top)), muffled: (a, b) => crosses(a, 0, b, 0) };
 }

@@ -1,6 +1,6 @@
-/** @import { UnitClass } from '../../shared/types.js' */
+/** @import { ShipClass } from '../../shared/types.js' */
 
-/** Side profiles, bow to the right, drawn on a 160 by 36 grid. They double as the damage gauge. @type {Record<UnitClass, string>} */
+/** Side profiles, bow to the right, drawn on a 160 by 36 grid. They double as the damage gauge. @type {Record<ShipClass, string>} */
 export const PROFILES = {
   destroyer: 'M4 33L2 24H36V19H40V16H44V19H50V13H53V10H62V13H65V18H70V11H73V8H82V11H85V13H88V8H90V3H90.6V0H91.4V3H92.4V8H95V11H104L108 16V19H113V17H117V21H121L122 18H128L129 20H139V21H129L130 23H136L158 17L150 33Z',
   frigate: 'M6 33L4 24H34V17H38V14H42V17H56V13H60V10H68V13H74L80 8L82 3H83V0H84V3H86L89 8L96 13H100L108 21H114V20H120L121 18H126L127 20H136V21H127L128 23H134L154 18L146 33Z',
@@ -9,7 +9,7 @@ export const PROFILES = {
   dieselSub: 'M10 21H17L19 13H24L27 18C36 15 46 14 56 14H84L87 6H90V2H91V6H100L102 14H120C134 14 142 17 142 22C142 28 134 31 120 31H56C46 31 34 29 25 26L22 32H18L16 25H10Z',
 };
 
-/** @param {UnitClass} cls @param {string} id unique per page */
+/** @param {ShipClass} cls @param {string} id unique per page */
 export function profile(cls, id) {
   return `<svg class="profile" viewBox="0 0 160 36" aria-hidden="true"><defs><clipPath id="${id}"><rect x="0" y="0" width="160" height="36" data-hp></rect></clipPath></defs>
     <path class="lost" d="${PROFILES[cls]}"></path><path class="hull" d="${PROFILES[cls]}" clip-path="url(#${id})"></path></svg>`;

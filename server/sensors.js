@@ -1,7 +1,8 @@
-import { BUOY, FIX_ERROR, PERISCOPE, PING, THERMAL_LAYER, VISUAL_RANGE, KNOT } from '../shared/config.js';
+import { BUOY, DRAFT, FIX_ERROR, PERISCOPE, PING, THERMAL_LAYER, VISUAL_RANGE, KNOT } from '../shared/config.js';
 import { bearing, clamp, dist, headingTo, TAU } from '../shared/math.js';
+import { MAST } from '../shared/terrain.js';
 import { enemyOf } from './world.js';
-/** @import { ContactView, Side, UnitClass, Vec2 } from '../shared/types.js' */
+/** @import { ContactView, Side, UnitClass, UnitSpec, Vec2 } from '../shared/types.js' */
 /** @import { Weapon } from './weapons.js' */
 /** @import { Unit, World } from './world.js' */
 
@@ -19,7 +20,7 @@ import { enemyOf } from './world.js';
  * @property {number} ratio
  * @property {number} axis
  * @property {UnitClass | null} cls
- * @property {'surface' | 'sub' | null} domain
+ * @property {'surface' | 'sub' | 'land' | null} domain
  * @property {number} h
  * @property {number} v
  * @property {boolean} live
@@ -33,6 +34,7 @@ const NOTICE = { torpedo: 2500, radar: 4200, eyes: 1500 };
 
 /** How loud a unit is right now. @param {Unit} u */
 export function loudness(u) {
+  if (u.spec.land) return 0;
   const f = u.v / (u.spec.knots * KNOT);
   const cavitation = u.spec.sub && u.depth < 60 && f > 0.75 ? 0.35 : 0;
   return u.spec.noise * ((u.spec.sub ? 0.1 : 0.4) + 0.9 * f * f) + cavitation + (u.cd.gun > 0 ? 0.3 : 0);
@@ -41,14 +43,29 @@ export function loudness(u) {
 /** @param {number} a @param {number} b */
 const layer = (a, b) => (a < THERMAL_LAYER !== b < THERMAL_LAYER ? 0.38 : 1);
 
-/** Whether a vessel notices an enemy weapon. @param {World} w @param {Unit} u @param {Weapon} o */
+/** @param {Unit} u @returns {Contact['domain']} */
+const domainOf = (u) => (u.spec.land ? 'land' : u.spec.sub ? 'sub' : 'surface');
+/** Land in the line of sight to something that reaches up to `top`. A fort looks out from the hill it stands on. @param {World} w @param {Unit} u @param {Vec2} o @param {number} top */
+export const hidden = (w, u, o, top) => w.terrain.blocked(u, o, top, u.y + MAST);
+/** First deep water in front of a fort, null when there is none near by. @param {World} w @param {Vec2} u @param {number} h @returns {Vec2 | null} */
+export function shoreline(w, u, h) {
+  for (let d = 20; d < 460; d += 20) { const p = { x: u.x + Math.cos(h) * d, z: u.z + Math.sin(h) * d }; if (w.terrain.height(p.x, p.z) < -DRAFT) return p; }
+  return null;
+}
+/** Where a unit listens. A fort has its hydrophones off the beach. @param {World} w @param {Vec2 & { spec?: UnitSpec }} u @param {Vec2} o */
+const ear = (w, u, o) => (u.spec?.land ? shoreline(w, u, headingTo(u, o)) ?? u : u);
+/** Land keeps the sound of one from the other. @param {World} w @param {Vec2 & { spec?: UnitSpec }} a @param {Vec2 & { spec?: UnitSpec }} b */
+export const muffled = (w, a, b) => w.terrain.muffled(ear(w, a, b), ear(w, b, a));
+
+/** Whether a unit notices an enemy weapon. @param {World} w @param {Unit} u @param {Weapon} o */
 export function notices(w, u, o) {
-  return o.kind === 'torpedo' ? dist(u, o) < NOTICE.torpedo && !w.terrain.muffled(u, o) : dist(u, o) < (u.radar ? NOTICE.radar : NOTICE.eyes) && !w.terrain.blocked(u, o, o.y);
+  if (o.kind === 'torpedo') return u.spec.sonar > 0 && dist(u, o) < NOTICE.torpedo && !muffled(w, u, o);
+  return dist(u, o) < (!u.radar ? NOTICE.eyes : u.spec.land ? u.spec.radar : NOTICE.radar) && !hidden(w, u, o, o.y);
 }
 
 /** Firing gives a vessel away, unless land hides it from every enemy. @param {World} w @param {Unit} u @param {number} err */
 export function flash(w, u, err) {
-  if (w.units.some((e) => e.side !== u.side && !w.terrain.blocked(e, u))) reveal(w, enemyOf(u.side), u, err);
+  if (w.units.some((e) => e.side !== u.side && !hidden(w, e, u, u.y + MAST))) reveal(w, enemyOf(u.side), u, err);
 }
 
 /** @param {World} w @param {number} dt */
@@ -64,7 +81,7 @@ export function stepSensors(w, dt) {
         c.z += (c.unit.z + Math.sin(c.ang) * k - c.z) * Math.min(1, dt * 2.5);
         if (c.err <= FIX_ERROR) { c.x = c.unit.x; c.z = c.unit.z; }
         if (c.err < 500) { c.h = c.unit.h; c.v = c.unit.v; }
-      } else {
+      } else if (c.domain !== 'land') { // a fort stays where it was found
         c.x += Math.cos(c.h) * c.v * dt * 0.7; c.z += Math.sin(c.h) * c.v * dt * 0.7;
         c.err += (9 + c.v * 0.55) * dt; c.ratio = Math.min(1, c.ratio + dt * 0.03);
         if (c.err > 2400 || w.time - c.seen > 150) w.contacts[side].delete(id);
@@ -83,13 +100,13 @@ function sense(w, side, e) {
   for (const u of w.units) {
     if (u.side !== side) continue;
     const d = dist(u, e);
-    if ((shallow && (u.depth <= PERISCOPE + 3) && d < VISUAL_RANGE * (e.spec.sub ? 0.6 : 1) && !w.terrain.blocked(u, e))
-      || (u.radar && !e.spec.sub && d < u.spec.radar && !w.terrain.blocked(u, e))) {
+    if ((shallow && (u.depth <= PERISCOPE + 3) && d < VISUAL_RANGE * (e.spec.sub ? 0.6 : 1) && !hidden(w, u, e, e.y + MAST))
+      || (u.radar && !e.spec.sub && d < u.spec.radar && !hidden(w, u, e, e.y + MAST))) {
       err = Math.min(err, d < 4500 ? 20 : 40); ratio = 1; sees = true; by ??= { kind: 'ship', name: u.name, from: u };
     }
-    const self = 1 - 0.65 * (u.v / (u.spec.knots * KNOT)) ** 1.5;
+    const self = u.v ? 1 - 0.65 * (u.v / (u.spec.knots * KNOT)) ** 1.5 : 1;
     const range = u.spec.sonar * noise * self * layer(u.depth, e.depth);
-    if (d < range && !w.terrain.muffled(u, e)) {
+    if (d < range && !muffled(w, u, e)) {
       ears++; const q = clamp(d / range, 0.15, 1), mine = Math.max(70, d * 0.32 * q);
       if (mine < err) { err = mine; ratio = 0.4; axis = headingTo(u, e); by ??= { kind: 'ship', name: u.name, from: u }; }
     }
@@ -107,8 +124,8 @@ function sense(w, side, e) {
       by ??= { kind: 'buoy', name: `Buoy ${k}`, from: b };
     }
   }
-  // Electronic listening: a radar can be heard far beyond the range it sees.
-  if (e.radar && err > 700) for (const u of w.units) if (u.side === side && u.depth <= PERISCOPE + 3 && dist(u, e) < 11000 && !w.terrain.blocked(u, e)) {
+  // Electronic listening: a radar can be heard far beyond the range it sees. Only vessels carry the gear.
+  if (e.radar && err > 700) for (const u of w.of(side)) if (u.depth <= PERISCOPE + 3 && dist(u, e) < 11000 && !hidden(w, u, e, e.y + MAST)) {
     const d = dist(u, e), mine = Math.max(500, d * 0.12); if (mine < err) { err = mine; ratio = 0.35; axis = headingTo(u, e); by ??= { kind: 'ship', name: u.name, from: u }; }
   }
   if (!sees && ears === 2) { err *= 0.45; ratio = 0.7; }
@@ -120,9 +137,10 @@ function sense(w, side, e) {
   if (!old) w.log(side, `${by.name}: contact, bearing ${String(bearing(headingTo(by.from, e))).padStart(3, '0')}`, 'info', c);
   c.live = true; c.seen = w.time; c.dwell += EVERY;
   if (!sees) err = Math.max(55, err / (1 + c.dwell / 22));
+  if (e.spec.land) err = Math.min(err, c.err); // it cannot have moved, so what was learned still holds
   c.err = err < c.err ? c.err + (err - c.err) * 0.4 : Math.min(c.err + 25, err);
   c.ratio = ratio; c.axis = axis;
-  if (sees || c.err < 700) c.domain = e.spec.sub ? 'sub' : 'surface';
+  if (sees || c.err < 700 || e.spec.land) c.domain = domainOf(e);
   if ((sees && c.err < 160) || (c.err < 130 && c.dwell > 14)) c.cls = e.cls;
 }
 
@@ -151,10 +169,10 @@ export function sensePing(w, u) {
   w.show({ type: 'ping', x: u.x, z: u.z, r: PING.range, own: u.side }, u.side);
   let found = 0;
   for (const e of w.units) {
-    if (e.side === u.side) continue;
-    const d = dist(u, e); if (d >= PING.range * 2 || w.terrain.muffled(u, e)) continue;
-    if (d < PING.range * (layer(u.depth, e.depth) < 1 ? 0.55 : 1)) {
-      const c = reveal(w, u.side, e, 40); c.domain = e.spec.sub ? 'sub' : 'surface'; if (d < PING.range * 0.6) c.cls = e.cls; found++;
+    if (e.side === u.side || (e.spec.land && !e.spec.sonar)) continue;
+    const d = dist(u, e); if (d >= PING.range * 2 || muffled(w, u, e)) continue;
+    if (!e.spec.land && d < PING.range * (layer(u.depth, e.depth) < 1 ? 0.55 : 1)) {
+      const c = reveal(w, u.side, e, 40); c.domain = domainOf(e); if (d < PING.range * 0.6) c.cls = e.cls; found++;
     }
     reveal(w, enemyOf(u.side), u, 60);
   }

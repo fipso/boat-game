@@ -2,7 +2,7 @@ import { SNAPSHOT_EVERY, TICK } from '../shared/config.js';
 import { clamp, dist } from '../shared/math.js';
 import { contactView, loudness, notices } from './sensors.js';
 import { World } from './world.js';
-/** @import { ClientMessage, ServerMessage, Side, Snapshot, UnitView, WeaponView } from '../shared/types.js' */
+/** @import { ClientMessage, FortClass, FortView, ServerMessage, ShipClass, Side, Snapshot, UnitView, WeaponView } from '../shared/types.js' */
 /** @import { Mission } from './missions/index.js' */
 /** @import { Unit } from './world.js' */
 /** @import { Weapon } from './weapons.js' */
@@ -94,6 +94,7 @@ export class Match {
         if (p.paths.get(u.id) !== u.pathV) { p.paths.set(u.id, u.pathV); v.path = u.path.filter((_, i, a) => i % 3 === 0 || i === a.length - 1); }
         return v;
       }),
+      forts: w.forts(p.side).map(fortView),
       contacts: [...w.contacts[p.side].values()].map((c) => contactView(w, c)),
       weapons: w.weapons.filter((o) => o.side === p.side || this.senses(p.side, o)).map((o) => weaponView(o, o.side === p.side)),
       objectives: this.mission.goals[p.side].map((g) => {
@@ -112,7 +113,7 @@ export class Match {
 /** @param {Unit} u @returns {UnitView} */
 function unitView(u) {
   return {
-    id: u.id, cls: u.cls, name: u.name, x: u.x, z: u.z, h: u.h, v: u.v, depth: u.depth, depthOrder: u.depthOrder, hp: Math.max(0, u.hp / u.spec.hp),
+    id: u.id, cls: /** @type {ShipClass} */ (u.cls), name: u.name, x: u.x, z: u.z, h: u.h, v: u.v, depth: u.depth, depthOrder: u.depthOrder, hp: Math.max(0, u.hp / u.spec.hp),
     level: u.level, radar: u.radar, posture: u.posture, tubes: u.tubes, torpedoes: u.torpedoes, missiles: u.missiles, sams: u.sams, turrets: u.turrets.map((t) => t.target !== null), buoys: u.buoys,
     gunAt: u.gun ? { x: u.gun.x, z: u.gun.z } : null, pingIn: Math.max(0, u.cd.ping), heard: clamp(loudness(u) / 1.2, 0, 1),
     leader: u.leader, dodging: u.dodge !== null,
@@ -121,6 +122,11 @@ function unitView(u) {
       dodge: { level: u.crew.dodge, on: u.duty.dodge }, follow: { level: u.crew.follow, on: u.leader !== null },
     },
   };
+}
+
+/** @param {Unit} u @returns {FortView} */
+function fortView(u) {
+  return { id: u.id, cls: /** @type {FortClass} */ (u.cls), name: u.name, x: u.x, z: u.z, h: u.h, hp: u.hp / u.spec.hp, left: u.spec.sams ? u.sams : u.spec.torpedoes ? u.torpedoes : null };
 }
 
 /** @param {Weapon} o @param {boolean} own @returns {WeaponView} */

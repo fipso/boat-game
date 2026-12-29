@@ -7,11 +7,11 @@ import { fireMissile, fireTorpedo } from '../server/weapons.js';
 import { dist, headingTo, rng, TAU } from '../shared/math.js';
 import { MAST } from '../shared/terrain.js';
 import { run } from './arena.js';
-/** @import { UnitClass, Vec2 } from '../shared/types.js' */
+/** @import { ShipClass, Vec2 } from '../shared/types.js' */
 
 /**
  * One ship each on the Clear Water map, either with an island between them or the same distance apart in open sea.
- * @param {boolean} cover @param {UnitClass} [blue] @param {UnitClass} [red] @param {number} [far]
+ * @param {boolean} cover @param {ShipClass} [blue] @param {ShipClass} [red] @param {number} [far]
  */
 function pair(cover, blue = 'destroyer', red = 'corvette', far = 2000) {
   const t = new World(missions['clear-water']).terrain, wet = (/** @type {Vec2} */ p) => t.height(p.x, p.z) < -60;
@@ -19,7 +19,7 @@ function pair(cover, blue = 'destroyer', red = 'corvette', far = 2000) {
     const a = (k / 48) * TAU, off = cover ? 0 : i.r * 5, m = { x: i.x - Math.sin(a) * off, z: i.z + Math.cos(a) * off };
     const p = { x: m.x - Math.cos(a) * far / 2, z: m.z - Math.sin(a) * far / 2 }, q = { x: m.x + Math.cos(a) * far / 2, z: m.z + Math.sin(a) * far / 2 };
     if (!wet(p) || !wet(q) || t.blocked(p, q) !== cover || t.muffled(p, q) !== cover) continue;
-    const w = new World({ ...missions['clear-water'], units: { blue: [{ cls: blue, name: 'B', ...p, h: a }], red: [{ cls: red, name: 'R', ...q, h: a }] }, goals: { blue: [], red: [] } }, 3);
+    const w = new World({ ...missions['clear-water'], units: { blue: [{ cls: blue, name: 'B', ...p, h: a }], red: [{ cls: red, name: 'R', ...q, h: a }] }, forts: {}, goals: { blue: [], red: [] } }, 3);
     w.auto.red = false; for (const u of w.units) { u.posture = 'hold'; u.radar = u.spec.radar > 0; }
     return { w, b: w.of('blue')[0], r: w.of('red')[0] };
   }

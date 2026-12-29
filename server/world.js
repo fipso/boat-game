@@ -4,14 +4,15 @@ import { angleDiff, approach, clamp, dist, headingTo, rng } from '../shared/math
 import { createTerrain } from '../shared/terrain.js';
 import { stepAi } from './ai.js';
 import { assign, stationSpeed, stepCrew, takeHelm } from './crew.js';
-import { sensePing, stepSensors } from './sensors.js';
+import { stepForts } from './forts.js';
+import { hidden, muffled, sensePing, stepSensors } from './sensors.js';
 import { dropBuoy, fireGun, fireTorpedo, orderSalvo, steerTorpedo, stepWeapons, wakeTorpedo } from './weapons.js';
 /** @import { Command, GameEvent, Posture, Side, Station, UnitClass, UnitSpec, Vec2 } from '../shared/types.js' */
 /** @import { Nav } from '../shared/course.js' */
 /** @import { Terrain } from '../shared/terrain.js' */
 /** @import { Contact } from './sensors.js' */
 /** @import { Weapon, Shell } from './weapons.js' */
-/** @import { Mission } from './missions/index.js' */
+/** @import { Mission, Spawn } from './missions/index.js' */
 
 /**
  * @typedef {object} Unit
@@ -22,6 +23,7 @@ import { dropBuoy, fireGun, fireTorpedo, orderSalvo, steerTorpedo, stepWeapons, 
  * @property {string} name
  * @property {number} x
  * @property {number} z
+ * @property {number} y                  Ground it stands on, 0 at sea.
  * @property {number} h
  * @property {number} v
  * @property {number} depth
@@ -67,7 +69,7 @@ export class World {
     this.nav = createNav(this.terrain);
     this.time = 0;
     this.nextId = 1;
-    /** @type {Unit[]} */
+    /** Everything that can be hit, forts included. `of` gives the vessels of a side. @type {Unit[]} */
     this.units = [];
     /** @type {Weapon[]} */
     this.weapons = [];
@@ -79,23 +81,25 @@ export class World {
     this.outbox = { blue: [], red: [] };
     /** Sides steered by the computer. @type {Record<Side, boolean>} */
     this.auto = { blue: false, red: true };
-    for (const side of /** @type {Side[]} */ (['blue', 'red'])) for (const s of mission.units[side]) {
-      const spec = UNITS[s.cls];
+    for (const side of /** @type {Side[]} */ (['blue', 'red'])) for (const s of /** @type {Spawn[]} */ ([...mission.units[side], ...(mission.forts?.[side] ?? [])])) {
+      const spec = UNITS[s.cls], land = !!spec.land;
       this.units.push({
-        id: this.nextId++, side, cls: s.cls, spec, name: s.name, x: s.x, z: s.z, h: s.h, v: 0,
-        depth: s.depth ?? 0, depthOrder: s.depth ?? 0, hp: spec.hp, level: 2, radar: spec.radar > 0 && side === 'blue', posture: 'defend',
+        id: this.nextId++, side, cls: s.cls, spec, name: s.name, x: s.x, z: s.z, y: land ? this.terrain.height(s.x, s.z) : 0, h: s.h, v: 0,
+        depth: s.depth ?? 0, depthOrder: s.depth ?? 0, hp: spec.hp, level: 2, radar: spec.radar > 0 && (land || side === 'blue'), posture: 'defend',
         tubes: Array(spec.tubes).fill(1), torpedoes: spec.torpedoes, missiles: spec.missiles, sams: spec.sams, turrets: spec.turrets.map(() => ({ target: null, ready: 0 })), buoys: spec.buoys,
         path: [], pathV: 0, gun: null, salvos: [], rippled: 0, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0 },
         crew: { ...spec.crew, ...s.crew }, duty: { attack: false, sonar: false, dodge: (s.crew?.dodge ?? spec.crew.dodge) > 0 }, leader: null, slot: null, dodge: null, alert: -1,
-        ai: s.patrol ? { patrol: s.patrol, leg: 0, next: 0, evade: 0, strike: 20 } : { patrol: [], leg: 0, next: 0, evade: 0, strike: 20 },
+        ai: land ? null : s.patrol ? { patrol: s.patrol, leg: 0, next: 0, evade: 0, strike: 20 } : { patrol: [], leg: 0, next: 0, evade: 0, strike: 20 },
       });
     }
   }
 
   /** @param {number} id */
   unit(id) { return this.units.find((u) => u.id === id); }
+  /** Vessels of a side. @param {Side} side */
+  of(side) { return this.units.filter((u) => u.side === side && !u.spec.land); }
   /** @param {Side} side */
-  of(side) { return this.units.filter((u) => u.side === side); }
+  forts(side) { return this.units.filter((u) => u.side === side && u.spec.land); }
 
   /** @param {Side} side @param {GameEvent} ev */
   tell(side, ev) { this.outbox[side].push(ev); }
@@ -104,7 +108,7 @@ export class World {
   /** Sends an effect to every side that has something close enough to see it, with no land in between. @param {GameEvent & Vec2} ev @param {Side} [always] */
   show(ev, always) {
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) {
-      if (side === always || this.units.some((u) => u.side === side && dist(u, ev) < 5200 && !(ev.type === 'ping' ? this.terrain.muffled(u, ev) : this.terrain.blocked(u, ev, 'y' in ev ? ev.y : 0)))
+      if (side === always || this.units.some((u) => u.side === side && dist(u, ev) < 5200 && !(ev.type === 'ping' ? !u.spec.sonar || muffled(this, u, ev) : hidden(this, u, ev, 'y' in ev ? ev.y ?? 0 : 0)))
         || this.weapons.some((w) => w.side === side && dist(w, ev) < (w.kind === 'buoy' ? 2200 : 1100))) this.tell(side, ev);
     }
   }
@@ -116,6 +120,7 @@ export class World {
     for (let i = 0; i < this.units.length; i++) for (let j = i + 1; j < this.units.length; j++) this.nudge(this.units[i], this.units[j]);
     stepSensors(this, dt);
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) if (this.auto[side]) stepAi(this, side); else stepCrew(this, side);
+    stepForts(this);
     stepWeapons(this, dt);
   }
 
@@ -123,6 +128,8 @@ export class World {
   sail(u, dt) {
     const s = u.spec, top = s.knots * KNOT * (u.hp < s.hp * 0.35 ? 0.6 : 1);
     for (const k of /** @type {(keyof Unit['cd'])[]} */ (Object.keys(u.cd))) u.cd[k] -= dt;
+    for (let i = 0; i < u.tubes.length; i++) if (u.tubes[i] < 1 && u.torpedoes > u.tubes.filter((t) => t >= 1).length) u.tubes[i] = Math.min(1, u.tubes[i] + dt / 16);
+    if (s.land) return;
 
     const reach = Math.max(20, u.v * 0.8);
     while (u.path.length > 1 && (dist(u, u.path[0]) < reach || dist(u, u.path[1]) < dist(u, u.path[0]))) u.path.shift();
@@ -155,12 +162,11 @@ export class World {
       const target = clamp(Math.min(u.depthOrder, floor), 0, s.maxDepth);
       u.depth = approach(u.depth, target, (3.2 + u.v * 0.08) * dt);
     }
-    for (let i = 0; i < u.tubes.length; i++) if (u.tubes[i] < 1 && u.torpedoes > u.tubes.filter((t) => t >= 1).length) u.tubes[i] = Math.min(1, u.tubes[i] + dt / 16);
   }
 
   /** Keeps hulls from overlapping. @param {Unit} a @param {Unit} b */
   nudge(a, b) {
-    if (Math.abs(a.depth - b.depth) > 22) return;
+    if (a.spec.land || b.spec.land || Math.abs(a.depth - b.depth) > 22) return;
     const d = dist(a, b), min = (a.spec.length + b.spec.length) * 0.42;
     if (d >= min || d < 0.01) return;
     const push = (min - d) * 0.02, x = ((a.x - b.x) / d) * push, z = ((a.z - b.z) / d) * push;
@@ -183,11 +189,11 @@ export class World {
     u.hp -= amount;
     if (u.hp > 0) return;
     this.units = this.units.filter((o) => o !== u);
-    const ev = { type: 'sunk', id: u.id, cls: u.cls, side: u.side, name: u.name, x: u.x, z: u.z, h: u.h, depth: u.depth };
+    const ev = { type: 'sunk', id: u.id, cls: u.cls, side: u.side, name: u.name, x: u.x, y: u.y, z: u.z, h: u.h, depth: u.depth };
     this.tell('blue', ev); this.tell('red', ev);
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) this.contacts[side].delete(u.id);
     this.log(u.side, `${u.name} is lost`, 'warn', u);
-    this.log(enemyOf(u.side), `${u.spec.label} sunk`, 'good', u);
+    this.log(enemyOf(u.side), `${u.spec.label} ${u.spec.land ? 'destroyed' : 'sunk'}`, 'good', u);
   }
 
   /** Orders are checked here and nowhere else. Anything a client may not do is ignored. @param {Side} side @param {Command} c */
@@ -201,7 +207,7 @@ export class World {
       if (c.type === 'steer') steerTorpedo(this, w, c); else wakeTorpedo(this, w, num(c.delay) ? Number(c.delay) : 0);
       return;
     }
-    const u = this.units.find((o) => o.id === c.unit && o.side === side);
+    const u = this.units.find((o) => o.id === c.unit && o.side === side && !o.spec.land);
     if (!u) return;
     switch (c.type) {
       case 'move': takeHelm(u); return this.sailTo(u, this.inside(c), num(c.h) ? c.h : null, !!c.queue);

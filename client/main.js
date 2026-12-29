@@ -47,7 +47,7 @@ async function boot() {
       if (e.type === 'boom' && e.unit !== undefined && game.units.some((u) => u.id === e.unit)) view.alarm = 1;
     }
     game.prune(); glide(dt);
-    view.sync(session.units, session.contacts, session.weapons, session.time, Math.max(0, Math.min(0.5, session.time - before)));
+    view.sync(session.units, session.forts, session.contacts, session.weapons, session.time, Math.max(0, Math.min(0.5, session.time - before)));
     meter.run(real * 1000, () => view.render(dt)); overlay.draw(session.time, dt); hud.update(dt); sound.update(dt);
   };
   requestAnimationFrame(frame);

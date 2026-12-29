@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, noise, rng, smoothstep, TAU } from '../../shared/math.js';
+import { clamp, lerp, noise, rng, smoothstep, TAU } from '../../shared/math.js';
 import { createDrift } from './drift.js';
 import { boulder, leafMap, palm, tree } from './foliage.js';
 import { BED, CLOUDS, NOISE, SUN, WIND } from './glsl.js';
@@ -221,5 +221,28 @@ export function createIslands(terrain, heights) {
     if (l !== level) for (const t of tiles) t.geometry.setDrawRange(...t.ranges[Math.log2(STRIDE[l])]);
     drift.update(H); level = l;
   };
-  return { group, update };
+  /**
+   * Levels the ground for a camp: flat within `r` metres, then back to the hills. What grew there is gone.
+   * @param {number} x @param {number} z @param {number} r @param {number} y
+   */
+  const flatten = (x, z, r, y) => {
+    const R = r * 2.1, far = (/** @type {number} */ px, /** @type {number} */ pz) => smoothstep(r, R, Math.hypot(px - x, pz - z));
+    const h = (/** @type {number} */ px, /** @type {number} */ pz) => { const k = far(px, pz); return k ? lerp(y, ground(terrain, px, pz), k) : y; };
+    const hit = (/** @type {THREE.BufferGeometry} */ g, /** @type {number} */ px, /** @type {number} */ pz) => { const s = g.boundingSphere; return !s || Math.hypot(s.center.x - px, s.center.z - pz) < s.radius + R; };
+    for (const { geometry: g } of tiles) if (hit(g, x, z)) {
+      const { position: p, normal: n, aMix: m } = /** @type {Record<string, THREE.BufferAttribute>} */ (g.attributes);
+      for (let i = 0; i < p.count; i++) {
+        const px = p.getX(i), pz = p.getZ(i), k = far(px, pz); if (k >= 1 || terrain.height(px, pz) < 3) continue;
+        const gx = (h(px + CELL, pz) - h(px - CELL, pz)) / (2 * CELL), gz = (h(px, pz + CELL) - h(px, pz - CELL)) / (2 * CELL), l = Math.hypot(gx, gz, 1);
+        p.setY(i, h(px, pz)); n.setXYZ(i, -gx / l, 1 / l, -gz / l); m.setXY(i, m.getX(i) * k, m.getY(i) * k);
+      }
+      p.needsUpdate = n.needsUpdate = m.needsUpdate = true;
+    }
+    for (const { geometry: g } of plants) if (hit(g, x, z)) {
+      const a = /** @type {THREE.InterleavedBufferAttribute} */ (g.attributes.iPos);
+      for (let i = 0; i < a.count; i++) { const px = a.getX(i), pz = a.getZ(i), k = far(px, pz); if (k >= 1) continue; if (k < 0.04) a.setW(i, 0); else a.setY(i, a.getY(i) + h(px, pz) - ground(terrain, px, pz)); }
+      a.data.needsUpdate = true;
+    }
+  };
+  return { group, update, flatten };
 }

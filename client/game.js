@@ -1,7 +1,7 @@
-import { BUOY, DEPTH_STOPS, FIX_ERROR, FORMATION, MISSILE_DEPTH, TORPEDO, UNITS } from '../shared/config.js';
+import { BUOY, DEPTH_STOPS, FIX_ERROR, FORMATION, isFort, MISSILE_DEPTH, TORPEDO, UNITS } from '../shared/config.js';
 import { bend, createNav, planCourse, searchPattern } from '../shared/course.js';
 import { clamp, dist, headingTo } from '../shared/math.js';
-/** @import { ContactView, SearchPattern, Station, TorpedoMode, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
+/** @import { ContactView, FortView, SearchPattern, Station, TorpedoMode, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
 /** @import { Session } from './net.js' */
 /** @import { World3D } from './view/world3d.js' */
 /** @import { Terrain } from '../shared/terrain.js' */
@@ -113,10 +113,17 @@ export class Game {
     }
     return best;
   }
+  /** Height something is drawn at: forts stand on their hill. @param {{ x: number, z: number, cls: UnitClass | null }} o */
+  footing(o) { return o.cls && isFort(o.cls) ? Math.max(0, this.terrain.height(o.x, o.z)) : 0; }
+  /** Own fort under the cursor. @param {number} x @param {number} y @returns {FortView | undefined} */
+  fortAt(x, y) {
+    const reach = Math.max(18, (UNITS.battery.length / this.view.cam.H) * this.view.height * 0.5);
+    return this.session.forts.find((f) => { const p = this.view.project(f.x, this.footing(f), f.z); return Math.hypot(p.x - x, p.y - y) < reach; });
+  }
   /** @param {number} x @param {number} y @returns {ContactView | undefined} */
   contactAt(x, y) {
     let best, bd = 26;
-    for (const c of this.session.contacts) { const p = this.view.project(c.x, 0, c.z), d = Math.min(Math.hypot(p.x - x, p.y - y), c.cls && this.isFixed(c) ? this.toHull(c, c.cls, -c.depth, x, y) + 6 : Infinity); if (d < bd) { bd = d; best = c; } }
+    for (const c of this.session.contacts) { const p = this.view.project(c.x, this.footing(c), c.z), d = Math.min(Math.hypot(p.x - x, p.y - y), c.cls && this.isFixed(c) && !isFort(c.cls) ? this.toHull(c, c.cls, -c.depth, x, y) + 6 : Infinity); if (d < bd) { bd = d; best = c; } }
     return best;
   }
   /** @param {number} x @param {number} y @returns {WeaponView | undefined} */
@@ -176,7 +183,7 @@ export class Game {
       const s = UNITS[u.cls], d = dist(u, c), T = (d / TORPEDO.speed) * 0.75, aim = { x: c.x + Math.cos(c.h) * c.v * T, z: c.z + Math.sin(c.h) * c.v * T };
       if (c.domain !== 'sub' && s.gun && d < s.gun && c.err < 300) this.session.order({ type: 'gun', unit: u.id, x: c.x, z: c.z, contact: c.id });
       else if (c.domain !== 'sub' && u.missiles && d < s.missileRange && (!s.sub || u.depth <= MISSILE_DEPTH)) this.fireMissiles(u, c, c);
-      else if (u.torpedoes) this.session.order({ type: 'torpedo', unit: u.id, path: bend(u, { x: u.x + (aim.x - u.x) * 0.85, z: u.z + (aim.z - u.z) * 0.85 }, { x: (u.x + aim.x) / 2, z: (u.z + aim.z) / 2 }), mode: 'search', pattern: 'snake' });
+      else if (u.torpedoes && c.domain !== 'land') this.session.order({ type: 'torpedo', unit: u.id, path: bend(u, { x: u.x + (aim.x - u.x) * 0.85, z: u.z + (aim.z - u.z) * 0.85 }, { x: (u.x + aim.x) / 2, z: (u.z + aim.z) / 2 }), mode: 'search', pattern: 'snake' });
     }
   }
 

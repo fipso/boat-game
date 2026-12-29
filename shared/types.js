@@ -9,7 +9,9 @@
  * @typedef {{ x: number, z: number, h: number }} Pose
  *
  * @typedef {'blue' | 'red'} Side
- * @typedef {'destroyer' | 'frigate' | 'attackSub' | 'corvette' | 'dieselSub'} UnitClass
+ * @typedef {'destroyer' | 'frigate' | 'attackSub' | 'corvette' | 'dieselSub'} ShipClass
+ * @typedef {'flak' | 'samSite' | 'battery' | 'torpedoPost'} FortClass  Camps on land.
+ * @typedef {ShipClass | FortClass} UnitClass
  * @typedef {'direct' | 'search' | 'wait'} TorpedoMode
  * @typedef {'snake' | 'circle' | 'spiral'} SearchPattern
  * @typedef {'hold' | 'defend'} Posture     Whether air defence and decoys work on their own.
@@ -39,10 +41,22 @@
  * @property {number} gun         Gun range, 0 when it has none.
  * @property {number} buoys
  * @property {Record<Station, number>} crew  Level of each crew station, 0 when it is not fitted.
+ * @property {boolean} [land]     Stands on an island and never moves.
+ * @property {number} [reach]     Forts: how far their weapon strikes.
+ * @property {ShellSpec} [shell]  Gun that is not the usual ship's gun.
+ *
+ * @typedef {object} ShellSpec
+ * @property {number} [salvo]     Shells per shot, 1 when it is left out.
+ * @property {number} cooldown
+ * @property {number} shell       Speed of the shell.
+ * @property {number} spread      Metres the first shots miss by.
+ * @property {number} tighten     What is left of the spread after each shot.
+ * @property {number} minSpread
+ * @property {number} damage
  *
  * @typedef {object} UnitView     What a player sees of their own unit.
  * @property {number} id
- * @property {UnitClass} cls
+ * @property {ShipClass} cls
  * @property {string} name
  * @property {number} x
  * @property {number} z
@@ -68,6 +82,16 @@
  * @property {boolean} dodging    The crew is steering clear of a torpedo.
  * @property {Vec2[]} [path]      Remaining course, sent only when it changes.
  *
+ * @typedef {object} FortView     What a player sees of their own fort. It takes no orders.
+ * @property {number} id
+ * @property {FortClass} cls
+ * @property {string} name
+ * @property {number} x
+ * @property {number} z
+ * @property {number} h
+ * @property {number} hp          0..1
+ * @property {number | null} left Rockets or torpedoes left, null when it does not run out.
+ *
  * @typedef {object} ContactView  What a side believes about an enemy.
  * @property {string} id
  * @property {number} x
@@ -76,7 +100,7 @@
  * @property {number} ratio       Ellipse squash, 1 is a circle.
  * @property {number} axis        Ellipse long axis heading.
  * @property {UnitClass | null} cls
- * @property {'surface' | 'sub' | null} domain
+ * @property {'surface' | 'sub' | 'land' | null} domain
  * @property {number} h
  * @property {number} v
  * @property {number} depth
@@ -110,6 +134,7 @@
  * @property {boolean} paused
  * @property {number} scale
  * @property {UnitView[]} units
+ * @property {FortView[]} forts
  * @property {ContactView[]} contacts
  * @property {WeaponView[]} weapons
  * @property {GameEvent[]} events

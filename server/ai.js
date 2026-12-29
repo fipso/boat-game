@@ -41,7 +41,9 @@ function think(w, u, b) {
   let foe = null, score = Infinity;
   for (const c of w.contacts[u.side].values()) {
     if (u.spec.sub ? c.err > 700 : c.domain === 'sub' || c.err > 1500) continue;
-    const s = dist(u, c) + c.err * 2; if (s < score) { score = s; foe = c; }
+    // Forts can wait: they are only worth a missile on the way past, with no ship in sight.
+    if (c.domain === 'land' && (u.spec.sub || dist(u, c) > u.spec.missileRange * 0.6)) continue;
+    const s = dist(u, c) + c.err * 2 + (c.domain === 'land' ? 1e5 : 0); if (s < score) { score = s; foe = c; }
   }
 
   if (!foe) {
@@ -81,7 +83,7 @@ function think(w, u, b) {
 /** Surface ships close on a submarine contact, pin it down with buoys and pings, then attack. @param {World} w @param {Unit} u @param {Brain} b */
 function huntSub(w, u, b) {
   let sub = null, best = 4200;
-  for (const c of w.contacts[u.side].values()) if (c.domain !== 'surface' && c.err < 1100) { const d = dist(u, c); if (d < best) { best = d; sub = c; } }
+  for (const c of w.contacts[u.side].values()) if (c.domain !== 'surface' && c.domain !== 'land' && c.err < 1100) { const d = dist(u, c); if (d < best) { best = d; sub = c; } }
   if (!sub) return false;
   if (sub.err > 140) {
     if (u.buoys > 0 && u.cd.buoy <= -20) dropBuoy(w, u, { x: sub.x + (w.rand() - 0.5) * sub.err, z: sub.z + (w.rand() - 0.5) * sub.err });

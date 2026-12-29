@@ -5,7 +5,7 @@ import { keepAll, sink } from './goals.js';
 export const clearWater = {
   id: 'clear-water',
   title: 'Clear Water',
-  brief: 'Two missile corvettes and a diesel submarine have closed the strait east of the Halcyon Islands. Find them and sink them.',
+  brief: 'Two missile corvettes and a diesel submarine have closed the strait east of the Halcyon Islands. Find them and sink them. Your SAM site at Halcyon Point covers you on the way out. A shore battery south of the strait covers them.',
   map: {
     seed: 4107, size: 24000, groups: 11,
     clear: [{ x: -7400, z: 3600, r: 700 }, { x: 4600, z: -2600, r: 900 }, { x: -1200, z: 900, r: 1100 }],
@@ -22,6 +22,10 @@ export const clearWater = {
       { cls: 'corvette', name: 'Contact B', x: 5000, z: -2700, h: 3, patrol: [{ x: 5600, z: 1200 }, { x: 600, z: -2600 }, { x: 6200, z: -4200 }] },
       { cls: 'dieselSub', name: 'Contact C', x: -1200, z: 1000, h: 3, depth: 165, patrol: [{ x: -2700, z: 1900 }, { x: -600, z: 200 }, { x: -1900, z: -800 }] },
     ],
+  },
+  forts: {
+    blue: [{ cls: 'samSite', name: 'Halcyon Point', x: -3600, z: 2444, h: -0.5 }],
+    red: [{ cls: 'battery', name: 'Contact D', x: 3709, z: 629, h: -2.6 }],
   },
   goals: {
     blue: [

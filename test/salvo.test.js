@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MISSILE, UNITS } from '../shared/config.js';
 import { arena, run } from './arena.js';
-/** @import { UnitClass } from '../shared/types.js' */
+/** @import { ShipClass } from '../shared/types.js' */
 /** @import { World } from '../server/world.js' */
 
-/** @param {UnitClass} cls */
+/** @param {ShipClass} cls */
 const duel = (cls) => { const w = arena([{ cls, name: 'A', x: 0, z: 0, h: 0 }], [{ cls: 'corvette', name: 'E', x: 5000, z: 0, h: 0 }, { cls: 'corvette', name: 'F', x: 0, z: 5000, h: 0 }]); for (const u of w.of('red')) u.posture = 'hold'; return w; };
 /** @param {World} w @param {any} count @param {{ x: number, z: number }} [at] */
 const fire = (w, count, at = { x: 5000, z: 0 }) => w.command('blue', { type: 'missile', unit: 1, ...at, count });
 const flying = (/** @type {World} */ w) => w.weapons.filter((o) => o.kind === 'missile');
 
-for (const [cls, volley] of /** @type {[UnitClass, number][]} */ ([['destroyer', 4], ['frigate', 2], ['attackSub', 1]])) test(`a ${cls} sends ${volley} at once`, () => {
+for (const [cls, volley] of /** @type {[ShipClass, number][]} */ ([['destroyer', 4], ['frigate', 2], ['attackSub', 1]])) test(`a ${cls} sends ${volley} at once`, () => {
   const w = duel(cls), u = w.units[0]; fire(w, 4);
   run(w, 0.9); assert.equal(flying(w).length, volley, 'first volley');
   run(w, 4.5); assert.equal(flying(w).length, 4, 'the whole order'); assert.equal(u.missiles, u.spec.missiles - 4);

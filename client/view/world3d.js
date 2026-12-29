@@ -3,8 +3,9 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { FIX_ERROR, UNITS } from '../../shared/config.js';
+import { FIX_ERROR, isFort, UNITS } from '../../shared/config.js';
 import { angleDiff, clamp, lerp, smoothstep } from '../../shared/math.js';
+import { Forts } from './forts.js';
 import { FIRE, FOAM, Fx, GLOW, RING, SHADE, SMOKE } from './fx.js';
 import { HASH, SUN } from './glsl.js';
 import { createIslands } from './islands.js';
@@ -13,13 +14,13 @@ import { hullMaterial } from './plating.js';
 import { model } from './ships.js';
 import { Wake } from './wakes.js';
 import { bakeHeights, createCaustics, createWater } from './water.js';
-/** @import { ContactView, GameEvent, UnitClass, UnitView, Vec2, WeaponView } from '../../shared/types.js' */
+/** @import { ContactView, FortView, GameEvent, ShipClass, UnitView, Vec2, WeaponView } from '../../shared/types.js' */
 /** @import { Terrain } from '../../shared/terrain.js' */
 /** @import { Model, Mount } from './ships.js' */
 
 /**
  * @typedef {object} Vessel
- * @property {UnitClass} cls
+ * @property {ShipClass} cls
  * @property {THREE.Group} root
  * @property {Model} model
  * @property {THREE.Mesh | null} small  Rails, people and fittings, drawn only close up.
@@ -75,6 +76,7 @@ export class World3D {
     this.fx = new Fx(); this.scene.add(this.fx.group);
 
     this.hullMaterial = hullMaterial();
+    this.forts = new Forts(this.hullMaterial, terrain, this.fx, this.islands.flatten); this.scene.add(this.forts.group);
     this.underMaterial = new THREE.ShaderMaterial({
       vertexShader: 'varying vec3 vC,vW,vN; attribute vec3 color; void main(){ vC=color; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=mat3(modelMatrix)*normal; gl_Position=projectionMatrix*viewMatrix*w; }',
       fragmentShader: `varying vec3 vC,vW,vN; void main(){ float d=max(-vW.y,0.), l=.58+.8*max(dot(normalize(vN),normalize(vec3(${SUN.join(',')}))),0.); vec3 c=pow(vC,vec3(.4545))*l; c=mix(vec3(.012,.165,.29),c*vec3(.72,.95,1.),exp(-d/52.)); float a=exp(-d/200.); gl_FragColor=vec4(c*a,a); }`,
@@ -197,7 +199,7 @@ export class World3D {
 
   // ---- vessels
 
-  /** @param {string} key @param {UnitClass} cls */
+  /** @param {string} key @param {ShipClass} cls */
   vessel(key, cls) {
     let v = this.vessels.get(key);
     if (v && v.cls !== cls) { this.removeVessel(key); v = undefined; }
@@ -245,13 +247,13 @@ export class World3D {
   }
 
   /**
-   * @param {UnitView[]} units @param {ContactView[]} contacts @param {WeaponView[]} weapons @param {number} time game time @param {number} dt game seconds since last frame
+   * @param {UnitView[]} units @param {FortView[]} forts @param {ContactView[]} contacts @param {WeaponView[]} weapons @param {number} time game time @param {number} dt game seconds since last frame
    */
-  sync(units, contacts, weapons, time, dt) {
+  sync(units, forts, contacts, weapons, time, dt) {
     this.fx.update(time, this.cam.H * 0.0032);
     for (const v of this.vessels.values()) v.used = v.sinking > 0;
     for (const u of units) this.pose(this.vessel(`u${u.id}`, u.cls), u.x, u.z, u.h, u.v, u.depth, u.hp, dt);
-    for (const c of contacts) if (c.cls && c.err <= FIX_ERROR + 15) this.pose(this.vessel(c.id, c.cls), c.x, c.z, c.h, c.v, c.depth, c.hp, dt);
+    for (const c of contacts) if (c.cls && !isFort(c.cls) && c.err <= FIX_ERROR + 15) this.pose(this.vessel(c.id, c.cls), c.x, c.z, c.h, c.v, c.depth, c.hp, dt);
     for (const [key, v] of this.vessels) {
       if (v.sinking > 0) {
         v.sinking += dt; const s = v.sinking, o = v.root; o.position.y = -(s ** 1.7) * 0.32; o.rotation.z = Math.min(0.32, s * 0.02); o.rotation.x = v.roll + s * 0.024;
@@ -261,7 +263,7 @@ export class World3D {
         if (s > 24) this.removeVessel(key);
       } else if (!v.used) this.removeVessel(key);
     }
-    this.syncOrdnance(weapons, dt); this.syncStreaks(dt);
+    this.forts.sync(forts, contacts, dt); this.syncOrdnance(weapons, dt); this.syncStreaks(dt);
   }
 
   /** The vessel an event came from. Contacts have ids of their own, so those go by place. @param {number} x @param {number} z @param {number} [unit] @returns {Vessel | undefined} */
@@ -270,20 +272,20 @@ export class World3D {
     for (const v of this.vessels.values()) { const d = Math.hypot(v.root.position.x - x, v.root.position.z - z); if (d < bd && !v.sinking) { bd = d; best = v; } }
     return best;
   }
-  /** Turns the mount nearest to the target towards it and says where its muzzle is. @param {Vessel | undefined} v @param {'gun' | 'turret'} kind @param {Vec2} from @param {Vec2} to @param {any} [near] @returns {{ x: number, y: number, z: number, a: number }} */
+  /** Turns the mount nearest to the target towards it and says where its muzzle is. @param {Vessel | undefined} v @param {'gun' | 'turret'} kind @param {Vec2 & { y?: number }} from @param {Vec2} to @param {any} [near] @returns {{ x: number, y: number, z: number, a: number }} */
   train(v, kind, from, to, near = to) {
     const h = v?.h ?? 0, c = Math.cos(h), s = Math.sin(h), at = v?.root.position ?? from;
     const spots = (v?.mounts ?? []).filter((m) => m.on.kind === kind).map((m) => ({ m, x: at.x + c * m.on.at[0] - s * m.on.at[2], z: at.z + s * m.on.at[0] + c * m.on.at[2] })).sort((a, b) => Math.hypot(a.x - near.x, a.z - near.z) - Math.hypot(b.x - near.x, b.z - near.z)), best = spots[0];
-    const a = Math.atan2(to.z - (best?.z ?? from.z), to.x - (best?.x ?? from.x)); if (!best) return { x: from.x, y: 12, z: from.z, a };
+    const a = Math.atan2(to.z - (best?.z ?? from.z), to.x - (best?.x ?? from.x)); if (!best) return { x: from.x, y: from.y ?? 12, z: from.z, a };
     best.m.aimTo = a; best.m.busy = kind === 'gun' ? 9 : 3; const { reach, lift, at: on } = best.m.on;
     return { x: best.x + Math.cos(a) * reach, y: on[1] + lift, z: best.z + Math.sin(a) * reach, a };
   }
   /**
    * Where a weapon leaves a vessel. The rules launch a volley from ahead of and behind the middle in turn (`at`), which picks the cell here.
-   * @param {Vessel | undefined} v @param {'missile' | 'sam' | 'buoy'} kind @param {Vec2} at @returns {{ x: number, y: number, z: number }}
+   * @param {Vessel | undefined} v @param {'missile' | 'sam' | 'buoy'} kind @param {Vec2 & { y?: number }} at @returns {{ x: number, y: number, z: number }}
    */
   port(v, kind, at) {
-    const p = v?.model.from[kind]; if (!v || !p) return { x: at.x, y: 9, z: at.z };
+    const p = v?.model.from[kind]; if (!v || !p) return { x: at.x, y: at.y ?? 9, z: at.z };
     const o = v.root.position, c = Math.cos(v.h), s = Math.sin(v.h), ahead = c * (at.x - o.x) + s * (at.z - o.z), k = kind === 'missile' && Math.abs(ahead) > 5 ? Math.sign(ahead) : 0, x = p[0] + k, z = p[2] + k;
     return { x: o.x + c * x - s * z, y: p[1], z: o.z + s * x + c * z };
   }
@@ -341,32 +343,33 @@ export class World3D {
   /** @param {number} x @param {number} z @param {number} power */
   thump(x, z, power) { const d = Math.hypot(x - this.cam.x, z - this.cam.z); this.shake = Math.max(this.shake, power * clamp(1 - d / (this.cam.H * 1.2), 0, 1)); }
 
-  /** @param {GameEvent} e */
-  handle(e) {
-    const fx = this.fx;
+  /** @param {GameEvent} event */
+  handle(event) {
+    const e = this.forts.handle(event), fx = this.fx, land = (/** @type {number} */ x, /** @type {number} */ z) => Math.max(0, this.terrain.height(x, z));
     if (e.type === 'boom') {
       if (e.kind === 'torpedo') { fx.underwater(e.x, e.z, -e.y); if (e.y > -20) { fx.blast(e.x, 6, e.z, 1.1); fx.column(e.x, e.z, 1.7); } this.thump(e.x, e.z, 2.2); }
-      else if (e.kind === 'missile') { fx.blast(e.x, 9, e.z, 1.5); this.thump(e.x, e.z, 1.6); }
-      else if (e.kind === 'shell') { fx.blast(e.x, 9, e.z, 0.55); this.thump(e.x, e.z, 0.5); }
+      else if (e.kind === 'missile') { fx.blast(e.x, (e.y ?? 8) + 1, e.z, 1.5); this.thump(e.x, e.z, 1.6); }
+      else if (e.kind === 'shell') { fx.blast(e.x, (e.y ?? 8) + 1, e.z, 0.55); this.thump(e.x, e.z, 0.5); }
       else if (e.kind === 'air') { fx.blast(e.x, e.y, e.z, 0.95 * (e.size ?? 1)); if ((e.size ?? 1) > 0.8) for (let i = 0; i < 5; i++) { const a = Math.random() * 6.28, r = 20 + Math.random() * 50; fx.mark(FOAM, e.x + Math.cos(a) * r, e.z + Math.sin(a) * r, 5, 1.5, 6, 0.9, 0.7 + Math.random()); } }
       else fx.column(e.x, e.z, 0.8);
-    } else if (e.type === 'splash') { if (e.land) for (let i = 0; i < 12; i++) fx.puff(SMOKE, e.x, 4, e.z, [(Math.random() - 0.5) * 30, 18 * Math.random(), (Math.random() - 0.5) * 30], 2.5, 3, 12, [0.74, 0.68, 0.56, 0.8]); else fx.column(e.x, e.z, e.size ?? 1); }
+    } else if (e.type === 'splash') { if (e.land) for (let i = 0; i < 12; i++) fx.puff(SMOKE, e.x, land(e.x, e.z) + 4, e.z, [(Math.random() - 0.5) * 30, 18 * Math.random(), (Math.random() - 0.5) * 30], 2.5, 3, 12, [0.74, 0.68, 0.56, 0.8]); else fx.column(e.x, e.z, e.size ?? 1); }
     else if (e.type === 'launch') {
       if (e.kind === 'torpedo') { if ((e.depth ?? 0) < 20) fx.mark(FOAM, e.x, e.z, 5, 4, 15, 0.8); return; }
-      const deep = (e.depth ?? 0) > 2, p = this.port(this.vesselAt(e.x, e.z, e.unit), e.kind === 'sam' ? 'sam' : 'missile', { x: e.x, z: e.z }), { x, z } = p;
+      const deep = (e.depth ?? 0) > 2, p = this.port(this.vesselAt(e.x, e.z, e.unit), e.kind === 'sam' ? 'sam' : 'missile', { x: e.x, y: e.y, z: e.z }), { x, z } = p;
       if (deep) fx.column(x, z, 0.9); fx.puff(FIRE, x, p.y + 5, z, [0, 10, 0], 0.4, 5, 11);
       for (let i = 0; i < 22; i++) fx.puff(SMOKE, x, p.y + i * 4, z, [(Math.random() - 0.5) * 34, Math.random() * 12, (Math.random() - 0.5) * 34], 5 + Math.random() * 4, 5, 15 + Math.random() * 9, [0.97, 0.98, 1, 0.75]);
     } else if (e.type === 'shell') {
-      const v = this.vesselAt(e.x, e.z, e.unit), buoy = e.kind === 'buoy', m = buoy ? { ...this.port(v, 'buoy', { x: e.x, z: e.z }), a: 0 } : this.train(v, 'gun', { x: e.x, z: e.z }, { x: e.tx, z: e.tz }), c = Math.cos(m.a), s = Math.sin(m.a);
-      if (!buoy) { fx.puff(FIRE, m.x, m.y, m.z, [c * 20, 0, s * 20], 0.16, 3, 7); for (let i = 0; i < 4; i++) fx.puff(SMOKE, m.x + c, m.y, m.z + s, [c * 40 + Math.random() * 9, 4, s * 40 + Math.random() * 9], 1.5, 2, 7, [0.86, 0.87, 0.88, 0.6]); }
-      this.streaks.push({ x: m.x, y: m.y, z: m.z, tx: e.tx, ty: 0, tz: e.tz, t: 0, T: e.T, arc: Math.hypot(e.tx - e.x, e.tz - e.z) * 0.13, len: buoy ? 7 : 17, wide: buoy ? 2.6 : 1.5, color: buoy ? new THREE.Color(1, 0.96, 0.9) : new THREE.Color(1.9, 1.35, 0.7) });
+      const v = this.vesselAt(e.x, e.z, e.unit), buoy = e.kind === 'buoy', m = buoy ? { ...this.port(v, 'buoy', { x: e.x, z: e.z }), a: 0 } : this.train(v, 'gun', { x: e.x, y: e.y, z: e.z }, { x: e.tx, z: e.tz }), c = Math.cos(m.a), s = Math.sin(m.a);
+      if (!buoy && !e.heavy) { fx.puff(FIRE, m.x, m.y, m.z, [c * 20, 0, s * 20], 0.16, 3, 7); for (let i = 0; i < 4; i++) fx.puff(SMOKE, m.x + c, m.y, m.z + s, [c * 40 + Math.random() * 9, 4, s * 40 + Math.random() * 9], 1.5, 2, 7, [0.86, 0.87, 0.88, 0.6]); }
+      this.streaks.push({ x: m.x, y: m.y, z: m.z, tx: e.tx, ty: buoy ? 0 : land(e.tx, e.tz), tz: e.tz, t: 0, T: e.T, arc: Math.hypot(e.tx - e.x, e.tz - e.z) * 0.13, len: buoy ? 7 : 17, wide: buoy || e.heavy ? 2.6 : 1.5, color: buoy ? new THREE.Color(1, 0.96, 0.9) : new THREE.Color(1.9, 1.35, 0.7) });
       if (e.kind === 'buoy') setTimeout(() => fx.column(e.tx, e.tz, 0.35), e.T * 1000);
     } else if (e.type === 'turret') {
-      const d = Math.hypot(e.tx - e.x, e.tz - e.z), T = d / 900, m = this.train(this.vesselAt(e.x, e.z, e.unit), 'turret', { x: e.x, z: e.z }, { x: e.tx, z: e.tz }, e);
+      const d = Math.hypot(e.tx - e.x, e.tz - e.z), T = d / 900, m = this.train(this.vesselAt(e.x, e.z, e.unit), 'turret', { x: e.x, y: e.y, z: e.z }, { x: e.tx, z: e.tz }, e);
       for (let i = 0; i < 6; i++) { const s = () => (Math.random() - 0.5) * 16; this.streaks.push({ x: m.x, y: m.y, z: m.z, tx: e.tx + s(), ty: e.ty + s() * 0.4, tz: e.tz + s(), t: -i * 0.042, T, arc: 0, len: 15, wide: 0.7, color: new THREE.Color(2.4, 1.7, 0.75) }); }
       fx.puff(FIRE, m.x, m.y, m.z, [0, 0, 0], 0.12, 1.2, 2.6);
     } else if (e.type === 'decoy') { for (let i = 0; i < 14; i++) fx.mark(FOAM, e.x + (Math.random() - 0.5) * 70, e.z + (Math.random() - 0.5) * 70, 6, 2, 11, 0.9, Math.random()); }
     else if (e.type === 'ping') { for (let i = 0; i < 3; i++) fx.mark(RING, e.x, e.z, 2.6, 10, 520, 0.5, i * 0.28); }
+    else if (e.type === 'sunk' && isFort(e.cls)) this.thump(e.x, e.z, 3);
     else if (e.type === 'sunk') {
       let best = null, bd = 220;
       for (const o of this.vessels.values()) { const d = Math.hypot(o.root.position.x - e.x, o.root.position.z - e.z); if (o.cls === e.cls && !o.sinking && d < bd) { bd = d; best = o; } }
@@ -384,7 +387,7 @@ export class World3D {
     this.water.mesh.position.set(x, 0, z); this.water.mesh.scale.set(wide, 1, H * 2.6); this.shadowPlane.position.set(x, 0.25, z); this.shadowPlane.scale.set(wide, 1, H * 2.6);
     u.uT.value = this.clock; u.uH.value = H; u.uPx.value = H / (this.height * this.dpr);
     const chart = smoothstep(3.75, 4.15, lh);
-    this.islands.update(H, u.uPx.value, this.clock, chart);
+    this.islands.update(H, u.uPx.value, this.clock, chart); this.forts.group.visible = H < 9000;
     // Shadows fade out before they stop. The light keeps its flag, because dropping it would rebuild every shader mid-scroll.
     const r = this.renderer, shade = 1 - smoothstep(2700, 3400, H); this.sun.shadow.intensity = shade; r.shadowMap.autoUpdate = shade > 0; this.shadowPlane.visible = shade > 0;
     if (shade > 0) this.aimSun(x, z, H * lerp(1.2, 0.95, smoothstep(100, 500, H)));

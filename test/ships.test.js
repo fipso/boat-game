@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { model } from '../client/view/ships.js';
-import { UNITS } from '../shared/config.js';
-/** @import { UnitClass } from '../shared/types.js' */
+import { isFort, UNITS } from '../shared/config.js';
+/** @import { ShipClass } from '../shared/types.js' */
 
-const classes = /** @type {UnitClass[]} */ (Object.keys(UNITS));
+const classes = /** @type {ShipClass[]} */ (Object.keys(UNITS).filter((c) => !isFort(/** @type {ShipClass} */ (c))));
 
 test('every vessel is as big as the rules say and has no broken geometry', () => {
   for (const cls of classes) {

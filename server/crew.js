@@ -1,4 +1,4 @@
-import { BUOY, CREW, FORMATION, PING, TICK, TORPEDO, UNITS } from '../shared/config.js';
+import { BUOY, CREW, FORMATION, inText, PING, TICK, TORPEDO } from '../shared/config.js';
 import { angleDiff, bearing, clamp, dist, headingTo, TAU } from '../shared/math.js';
 import { sensePing } from './sensors.js';
 import { dropBuoy, fireGun, fireMissile, fireTorpedo } from './weapons.js';
@@ -152,18 +152,19 @@ const known = (w, u) => [...w.contacts[u.side].values()].map((c) => ({ c, d: dis
 /** @param {World} w @param {Unit} u */
 function attack(w, u) {
   const s = CREW.attack[u.crew.attack - 1], spec = u.spec;
-  for (const { c, d } of known(w, u)) {
+  // Forts come last. They don't run away.
+  for (const { c, d } of known(w, u).sort((a, b) => Number(a.c.domain === 'land') - Number(b.c.domain === 'land'))) {
     if (!c.domain) continue;
-    if (spec.gun && !u.gun && c.live && c.domain === 'surface' && c.err < 200 && d < spec.gun) fireGun(w, u, c, c.id);
+    if (spec.gun && !u.gun && c.live && c.domain !== 'sub' && c.err < 200 && d < spec.gun) fireGun(w, u, c, c.id);
     if (u.cd.attack > 0 || c.err > s.err) continue;
     // The whole group counts, so two ships do not spend their magazines on one corvette.
     const sent = (/** @type {Weapon['kind']} */ kind) => w.weapons.filter((o) => o.kind === kind && o.side === u.side && o.contact === c.id && o.state !== 'sleep').length;
-    const what = c.cls ? UNITS[c.cls].label.toLowerCase() : c.domain === 'sub' ? 'submarine' : 'surface ship';
-    if (c.domain === 'surface' && !spec.sub) {
+    const what = c.cls ? inText(c.cls) : c.domain === 'sub' ? 'submarine' : c.domain === 'land' ? 'shore position' : 'surface ship';
+    if (c.domain !== 'sub' && !spec.sub) {
       if (u.cd.missile > 0 || d > spec.missileRange * 0.95 || u.missiles <= spec.missiles * s.reserve) continue;
       const n = sent('missile'); if (n >= s.salvo) continue;
       if (fireMissile(w, u, c, c.id)) { if (!n) w.log(u.side, `${u.name}: missiles away, ${what}`, 'info', c); if (n + 1 >= s.salvo) u.cd.attack = s.rest; return; }
-    } else if (u.tubes.some((t) => t >= 1) && u.torpedoes > spec.torpedoes * s.reserve) {
+    } else if (c.domain !== 'land' && u.tubes.some((t) => t >= 1) && u.torpedoes > spec.torpedoes * s.reserve) {
       const sub = c.domain === 'sub', n = sent('torpedo'), most = sub ? s.fish : 1;
       if (n >= most || d < TORPEDO.arm * 1.5 || d > (sub ? SUB_REACH : s.near)) continue;
       const aim = aimAhead(u, c), at = (/** @type {number} */ k) => ({ x: u.x + (aim.x - u.x) * k, z: u.z + (aim.z - u.z) * k });
@@ -176,7 +177,7 @@ function attack(w, u) {
 
 /** @param {World} w @param {Unit} u */
 function listen(w, u) {
-  const s = CREW.sonar[u.crew.sonar - 1], subs = known(w, u).filter(({ c }) => c.domain !== 'surface');
+  const s = CREW.sonar[u.crew.sonar - 1], subs = known(w, u).filter(({ c }) => c.domain !== 'surface' && c.domain !== 'land');
   if (w.of(u.side).some((o) => dist(o, u) < 2500 && incoming(w, o, 2500))) u.alert = w.time + s.ping;
   if (w.time <= u.alert && u.cd.ping <= 0 && !subs.some(({ c, d }) => d < PING.range && c.err < s.err)) { u.cd.ping = PING.cooldown; sensePing(w, u); return; }
   if (u.cd.sonar > 0 || u.buoys <= u.spec.buoys * s.reserve) return;

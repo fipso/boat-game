@@ -37,9 +37,23 @@ npm test           # simulation and server tests
 - `client/view/ships.js` builds the vessels in code from the pieces in `parts.js`. Launch cells, tubes and buoys are counted from the unit specs, so what you see on deck is what the ship carries. Weapons are nearly white with amber lines around them; keep that rule when adding parts, it is what makes them easy to spot.
 - `client/audio/` makes all sound in the browser, there are no audio files. `bank.js` has one recipe per sound, `score.js` is the music as data, `music.js` plays it and `sound.js` listens to the game.
 - `shared/` is what both sides must agree on: unit specs, terrain from a seed, courses, message types.
+- `server/forts.js` runs the camps on islands, `client/view/forts.js` builds them.
 - `server/missions/` has one file per mission.
 - `docs/design/` has the concept frames.
 
 Distances are drawn at 10:1. One world metre reads as ten metres on the chart; ships keep their real size. Numbers to tune are in `shared/config.js`.
 
 Crew stations have levels. `CREW` in `shared/config.js` says what each level can do, `crew` in a vessel's spec is where it starts, and `crew` on a mission's spawn overrides that for one vessel, which is where upgrades plug in.
+
+## Camps on islands
+
+There are four: `flak` (anti-air guns), `samSite`, `battery` (artillery) and `torpedoPost` (shore torpedoes). A mission places them per side:
+
+```js
+forts: {
+  blue: [{ cls: 'samSite', name: 'Halcyon Point', x: -3600, z: 2444, h: -0.5 }],
+  red: [{ cls: 'battery', name: 'Contact D', x: 3709, z: 629, h: -2.6 }],
+},
+```
+
+They act on their own and take no orders. A camp needs about 45 m of fairly level, dry ground around it and an open view to sea; a torpedo battery also has to be near the water. `npm test` checks the ground and the view for every mission. Their reach and strength are in `UNITS` in `shared/config.js`.

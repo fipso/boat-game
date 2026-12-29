@@ -1,11 +1,13 @@
-import { BUOY, DEPTH_STOPS, DISPLAY_SCALE, THERMAL_LAYER, TORPEDO, UNITS, km } from '../shared/config.js';
-import { bearing, clamp, dist, headingTo, smoothstep, TAU } from '../shared/math.js';
+import { BUOY, DEPTH_STOPS, DISPLAY_SCALE, isFort, THERMAL_LAYER, TORPEDO, UNITS, km } from '../shared/config.js';
+import { bearing, clamp, dist, headingTo, lerp, smoothstep, TAU } from '../shared/math.js';
 import { RadarCache } from './radar.js';
 import { outline } from './view/models.js';
-/** @import { ContactView, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
+/** @import { ContactView, FortClass, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
 /** @import { Game } from './game.js' */
 
 const WHITE = '#ffffff', RED = '#ff7a5c', FRAME = 13;
+/** What the ring around a fort means. @type {Record<FortClass, string>} */
+const COVER = { flak: 'Anti-air guns', samSite: 'Air cover', battery: 'Artillery', torpedoPost: 'Shore torpedoes' };
 const pad3 = (/** @type {number} */ n) => String(n).padStart(3, '0');
 
 /** Hairline graphics on the glass: courses, ranges, contacts, depth lines and the chart frame. */
@@ -64,6 +66,7 @@ export class Overlay {
     this.frame();
     if (g.menu) return;
     this.radar(); this.pings(dt);
+    for (const f of g.session.forts) this.fort(f, f.cls, WHITE, f.name, f.hp, g.mouse.over && g.fortAt(g.mouse.x, g.mouse.y) === f, f.left === null ? UNITS[f.cls].label : `${UNITS[f.cls].label}, ${f.left} ${UNITS[f.cls].sams ? 'rockets' : 'torpedoes'} left`);
     for (const w of g.session.weapons) this.weapon(w);
     for (const u of g.units) this.course(u);
     if (g.arm) this.aim(); else if (g.moving) this.plan();
@@ -199,12 +202,48 @@ export class Overlay {
     c.save(); c.globalAlpha = solid ? 0.3 : 0.12; c.fillStyle = WHITE; c.fill(); c.restore(); this.stroke(WHITE, 1.5, 1);
   }
 
+  /**
+   * A camp on land. Its reach matters more than the camp, so the ring shows from far off: a dotted line
+   * around what an own fort covers, teeth pointing inwards where an enemy one strikes.
+   * @param {Vec2} f @param {FortClass} cls @param {string} color @param {string} title @param {number | null} hp @param {boolean} hot @param {string} [note]
+   */
+  fort(f, cls, color, title, hp, hot, note) {
+    const c = this.c, g = this.game, H = g.view.cam.H, px = this.pxLength(cls), foe = color === RED, r = UNITS[cls].reach ?? 0, s = this.at(f.x, g.footing({ ...f, cls }), f.z), small = 1 - smoothstep(30, 46, px), show = Math.max(hot ? 1 : 0, smoothstep(1500, 3200, H));
+    if (show > 0) {
+      this.ring(f.x, f.z, r); this.stroke(color, 1.2, show * (foe ? 0.75 : 0.5), foe ? [] : [2, 6]);
+      if (foe) { const n = 90, tooth = Math.min(r * 0.03, (H / (this.h ?? 1)) * 7); c.beginPath(); for (let i = 0; i < n; i++) { const a = (i / n) * TAU, p = this.at(f.x + Math.cos(a) * r, 0, f.z + Math.sin(a) * r), q = this.at(f.x + Math.cos(a) * (r - tooth), 0, f.z + Math.sin(a) * (r - tooth)); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); } this.stroke(color, 1.2, show * 0.6); }
+      const t = this.at(f.x, 0, f.z - r); this.text(`${COVER[cls]} ${km(r)} km`, t.x, t.y - 7, { align: 'center', size: 11, alpha: show * 0.85, color });
+    }
+    if (!this.inside(s)) return;
+    if (small > 0) { c.save(); c.globalAlpha *= small; this.mark(s, cls, color, hot ? 1.2 : 1); c.restore(); }
+    const y = s.y + lerp(px * 0.44 + 16, 24, small);
+    if (small > 0) this.plate(title, s.x, y, small);
+    this.text(title, s.x, y, { color, align: 'center', bold: foe || hot });
+    if (hp !== null && hp < 0.99) { c.beginPath(); c.moveTo(s.x - 24, y + 8); c.lineTo(s.x + 24, y + 8); this.stroke(WHITE, 2, 0.35); c.beginPath(); c.moveTo(s.x - 24, y + 8); c.lineTo(s.x - 24 + 48 * hp, y + 8); this.stroke(color, 2, 1); }
+    if (hot && note) this.text(note, s.x, y + (hp !== null && hp < 0.99 ? 25 : 16), { align: 'center', size: 11, alpha: 0.9, color });
+  }
+  /** Dark strip behind a name, because land on the chart is nearly as pale as the lettering. @param {string} s @param {number} x @param {number} y @param {number} alpha */
+  plate(s, x, y, alpha) {
+    const c = this.c; c.save(); c.font = `700 12px B612, sans-serif`; const w = c.measureText(s).width / 2 + 7;
+    c.globalAlpha *= alpha; c.fillStyle = 'rgba(6,42,66,.62)'; c.beginPath(); c.moveTo(x - w + 5, y - 12); c.lineTo(x + w, y - 12); c.lineTo(x + w, y + 1); c.lineTo(x + w - 5, y + 5); c.lineTo(x - w, y + 5); c.lineTo(x - w, y - 8); c.closePath(); c.fill(); c.restore();
+  }
+  /** Chart symbol of a camp: a frame with its weapon inside. @param {{ x: number, y: number }} s @param {FortClass} cls @param {string} color @param {number} k */
+  mark(s, cls, color, k) {
+    const c = this.c; c.save(); c.translate(s.x, s.y); c.scale(k, k); c.beginPath(); c.rect(-11, -7.5, 22, 15); c.fillStyle = 'rgba(6,42,66,.55)'; c.fill(); this.stroke(color, 1.6, 1);
+    c.beginPath();
+    if (cls === 'battery') { c.arc(0, 0, 3, 0, TAU); c.fillStyle = color; c.fill(); }
+    else if (cls === 'torpedoPost') { c.moveTo(-7, 0); c.lineTo(6, 0); c.moveTo(2.5, -3); c.lineTo(6.5, 0); c.lineTo(2.5, 3); this.stroke(color, 1.6, 1); }
+    else { c.arc(0, 7.5, 9, Math.PI * 1.13, Math.PI * 1.87); if (cls === 'flak') { c.moveTo(-3, 4.5); c.lineTo(-3, 1); c.moveTo(3, 4.5); c.lineTo(3, 1); } else { c.moveTo(0, 5); c.lineTo(0, 1.5); } this.stroke(color, 1.6, 1); }
+    c.restore();
+  }
+
   /** @param {ContactView} k */
   contact(k) {
     const c = this.c, g = this.game, s = this.at(k.x, 0, k.z), known = k.domain !== null, color = known ? RED : WHITE, fade = k.live ? 1 : clamp(1 - k.age / 150, 0.35, 0.8);
     const hot = g.mouse.over && g.contactAt(g.mouse.x, g.mouse.y)?.id === k.id;
+    if (g.isFixed(k) && k.cls && isFort(k.cls)) { const u = g.lead; this.fort(k, k.cls, RED, UNITS[k.cls].label, k.hp, hot, u ? `${km(dist(u, k))} km, bearing ${pad3(bearing(headingTo(u, k)))}` : undefined); return; }
     c.save(); c.globalAlpha = fade;
-    const title = k.cls ? UNITS[k.cls].label : k.domain === 'sub' ? 'Submarine' : k.domain === 'surface' ? 'Surface ship' : 'Unknown';
+    const title = k.cls ? UNITS[k.cls].label : k.domain === 'sub' ? 'Submarine' : k.domain === 'surface' ? 'Surface ship' : k.domain === 'land' ? 'Shore position' : 'Unknown';
     if (g.isFixed(k) && k.cls) {
       const px = this.pxLength(k.cls), sub = UNITS[k.cls].sub, p = this.at(k.x, -k.depth, k.z);
       if (px > 26) { this.hullPath(k.cls, k.x, k.z, k.h, sub ? -k.depth : 4, 4); this.stroke(RED, hot ? 2 : 1.4, 0.95 * Math.max(0.35, this.edge(px))); } else this.glyph(p, k.h, RED, sub, hot ? 1.2 : 1);
@@ -253,7 +292,7 @@ export class Overlay {
   /** Preview of the armed weapon. */
   aim() {
     const c = this.c, g = this.game, arm = g.arm, u = g.shooter(); if (!arm || !u) return;
-    const m = g.mouse, target = g.contactAt(m.x, m.y), p = target ?? g.view.ground(m.x, m.y), s = this.at(p.x, 0, p.z), d = dist(u, p), max = g.range(u, arm), far = d > max;
+    const m = g.mouse, target = g.contactAt(m.x, m.y), p = target ?? g.view.ground(m.x, m.y), s = this.at(p.x, target ? g.footing(target) : 0, p.z), d = dist(u, p), max = g.range(u, arm), far = d > max;
     if (arm !== 'torpedo') { this.ring(u.x, u.z, max); this.stroke(WHITE, 1.1, 0.6); this.trace([u, p]); this.stroke(far ? RED : WHITE, 1.2, 0.8, [3, 5]); }
     if (arm === 'missile') { const x = [[-1, -1], [1, -1], [1, 1], [-1, 1]], r = 15; for (const [a, b] of x) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 7)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 7), s.y + b * r); this.stroke(far ? RED : WHITE, 1.7, 1); } }
     if (arm === 'gun') { this.ring(p.x, p.z, 130); this.stroke(far ? RED : WHITE, 1.2, 0.9, [4, 4]); this.ring(p.x, p.z, 15); this.stroke(far ? RED : WHITE, 1.4, 1); }
