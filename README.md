@@ -2,11 +2,27 @@
 
 # boat-game
 
-Created in [T3 Code](https://t3.codes).
+A top-down naval strategy game for the browser. You command a small group of warships, and most of the fight is about finding the enemy before they find you.
 
-A top-down naval strategy game: three.js, plain JavaScript with JSDoc types.
+![A destroyer and a frigate launch a volley of missiles](docs/screenshots/volley.jpg)
+
+| | |
+| --- | --- |
+| ![The chart in the middle of a fight, with radar shadows behind the islands](docs/screenshots/chart.jpg) | ![A submarine being pulled down below the thermal layer](docs/screenshots/dive.jpg) |
+| **Radar can't see behind islands.** The hatched sea is hidden from yours, and theirs has the same problem. | **Drag a submarine down to dive.** Below the thermal layer, ships on the surface hardly hear it. |
+| ![A helicopter lowers its sonar into the sea](docs/screenshots/helicopter.jpg) | ![A SAM site in a clearing on a wooded island](docs/screenshots/fort.jpg) |
+| **The frigate's helicopter hunts submarines** with a sonar on a cable and light torpedoes. | **Camps on the islands** guard the sea around them. This one shoots down missiles. |
+
+- **Sensors decide fights.** Radar, sonar, buoys and lookouts each see different things. A contact you only hear is an ellipse on the chart, not a ship. An active ping finds submarines, but it also tells everyone in earshot roughly where you are.
+- **Steer your weapons.** Bend a torpedo's path, let it search in a pattern, or leave it asleep on the seabed until a ship comes by. Missiles go out in volleys to get through air defence.
+- **Crews take over.** Vessels can attack, listen for submarines, dodge torpedoes and keep formation by themselves, so you can think about the bigger picture.
+- **Alone or against a friend.** There is a mission against the computer and a skirmish for two players over the network.
+
+It is made with three.js and plain JavaScript with JSDoc types. The islands, ships and sounds are all made in code, there are no model or audio files.
 
 ## Run
+
+You need [Node.js](https://nodejs.org). It is tested with version 24.
 
 ```sh
 npm install
@@ -27,6 +43,22 @@ npm run check      # types
 npm test           # simulation and server tests
 ```
 
+## Controls
+
+| | |
+| --- | --- |
+| Left click | Select a vessel, Shift adds more |
+| Right click | Sail there, or attack an enemy. Hold and drag to set the final heading |
+| Shift + right click | Add another waypoint |
+| Drag a submarine | Down to dive, up to surface |
+| Drag the sea, wheel | Move the view, zoom |
+| Q, W, E, R | Torpedo, missile, gun, sonar buoy |
+| F | Active ping |
+| V, B | Helicopter, towed sonar |
+| A, S, D, G | Let the crew attack, listen, dodge or follow |
+| + and − | Engine order. Slow is quiet |
+| Space, H | Pause, full list of controls |
+
 ## Layout
 
 - `server/` runs the match. `world.js` holds the state and checks every order, `sensors.js` decides what each side may know, `weapons.js` and `ai.js` do the rest. `crew.js` is the player's own crews: attack, sonar, dodge and follow, each switched on per vessel. The campaign runs it in a web worker (`worker.js`), online runs the same code in Node (`index.js`).
@@ -42,7 +74,7 @@ npm test           # simulation and server tests
 - `shared/` is what both sides must agree on: unit specs, terrain from a seed, courses, message types.
 - `server/forts.js` runs the camps on islands, `client/view/forts.js` builds them.
 - `server/missions/` has one file per mission.
-- `docs/design/` has the concept frames.
+- `docs/design/` has the concept frames. They come from an image generator and don't show the game.
 
 Distances are drawn at 10:1. One world metre reads as ten metres on the chart; ships keep their real size. Numbers to tune are in `shared/config.js`.
 
@@ -60,3 +92,7 @@ forts: {
 ```
 
 They act on their own and take no orders. A camp needs about 45 m of fairly level, dry ground around it and an open view to sea; a torpedo battery also has to be near the water. `npm test` checks the ground and the view for every mission. Their reach and strength are in `UNITS` in `shared/config.js`.
+
+---
+
+Created in [T3 Code](https://t3.codes).
