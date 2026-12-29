@@ -137,8 +137,15 @@ export class Overlay {
     c.restore();
   }
 
-  /** @param {number} dt */
-  pings(dt) { for (const p of this.game.pings) { p.t += dt; const k = p.t / 2.6; this.ring(p.x, p.z, p.r * (1 - (1 - k) ** 2)); this.stroke(WHITE, 1.5, (1 - k) * 0.9); } this.game.pings = this.game.pings.filter((p) => p.t < 2.6); }
+  /** Own pings and those of ships in sight spread as a ring. Any other is a bearing from everyone who heard it. @param {number} dt */
+  pings(dt) {
+    this.game.pings = this.game.pings.filter((p) => {
+      p.t += dt; const k = p.t / (p.ears ? 6 : 2.6); if (k >= 1) return false;
+      if (p.ears) for (const o of p.ears) { this.trace([o, p]); this.stroke(WHITE, 1.3, (1 - k) * 0.9, [2, 6]); }
+      else { this.ring(p.x, p.z, p.r * (1 - (1 - k) ** 2)); this.stroke(WHITE, 1.5, (1 - k) * 0.9); }
+      return true;
+    });
+  }
 
   /** @param {UnitView} u */
   course(u) {

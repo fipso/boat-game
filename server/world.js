@@ -5,7 +5,7 @@ import { createTerrain } from '../shared/terrain.js';
 import { stepAi } from './ai.js';
 import { assign, stationSpeed, stepCrew, takeHelm } from './crew.js';
 import { stepForts } from './forts.js';
-import { hidden, muffled, sensePing, stepSensors } from './sensors.js';
+import { hidden, sensePing, stepSensors } from './sensors.js';
 import { dropBuoy, fireGun, fireTorpedo, orderSalvo, steerTorpedo, stepWeapons, wakeTorpedo } from './weapons.js';
 /** @import { Command, GameEvent, Posture, Side, Station, UnitClass, UnitSpec, Vec2 } from '../shared/types.js' */
 /** @import { Nav } from '../shared/course.js' */
@@ -108,7 +108,7 @@ export class World {
   /** Sends an effect to every side that has something close enough to see it, with no land in between. @param {GameEvent & Vec2} ev @param {Side} [always] */
   show(ev, always) {
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) {
-      if (side === always || this.units.some((u) => u.side === side && dist(u, ev) < 5200 && !(ev.type === 'ping' ? !u.spec.sonar || muffled(this, u, ev) : hidden(this, u, ev, 'y' in ev ? ev.y ?? 0 : 0)))
+      if (side === always || this.units.some((u) => u.side === side && dist(u, ev) < 5200 && !hidden(this, u, ev, 'y' in ev ? ev.y ?? 0 : 0))
         || this.weapons.some((w) => w.side === side && dist(w, ev) < (w.kind === 'buoy' ? 2200 : 1100))) this.tell(side, ev);
     }
   }

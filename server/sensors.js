@@ -68,6 +68,15 @@ export function flash(w, u, err) {
   if (w.units.some((e) => e.side !== u.side && !hidden(w, e, u, u.y + MAST))) reveal(w, enemyOf(u.side), u, err);
 }
 
+/**
+ * Where a side believes a contact is: off the truth, but always inside the ellipse the player sees.
+ * @param {Vec2} e the true place @param {Pick<Contact, 'ang' | 'err' | 'ratio' | 'axis'>} c @returns {Vec2}
+ */
+function guess(e, c) {
+  const k = c.err <= FIX_ERROR ? 0 : c.err * 0.55, a = Math.cos(c.ang) * k, b = Math.sin(c.ang) * k * c.ratio;
+  return { x: e.x + Math.cos(c.axis) * a - Math.sin(c.axis) * b, z: e.z + Math.sin(c.axis) * a + Math.cos(c.axis) * b };
+}
+
 /** @param {World} w @param {number} dt */
 export function stepSensors(w, dt) {
   const pass = Math.floor(w.time / EVERY) !== Math.floor((w.time - dt) / EVERY);
@@ -76,14 +85,12 @@ export function stepSensors(w, dt) {
     for (const [id, c] of w.contacts[side]) {
       if (c.live) {
         c.ang += dt * 0.05;
-        const k = c.err <= FIX_ERROR ? 0 : c.err * 0.55;
-        c.x += (c.unit.x + Math.cos(c.ang) * k - c.x) * Math.min(1, dt * 2.5);
-        c.z += (c.unit.z + Math.sin(c.ang) * k - c.z) * Math.min(1, dt * 2.5);
+        const p = guess(c.unit, c); c.x += (p.x - c.x) * Math.min(1, dt * 2.5); c.z += (p.z - c.z) * Math.min(1, dt * 2.5);
         if (c.err <= FIX_ERROR) { c.x = c.unit.x; c.z = c.unit.z; }
         if (c.err < 500) { c.h = c.unit.h; c.v = c.unit.v; }
       } else if (c.domain !== 'land') { // a fort stays where it was found
         c.x += Math.cos(c.h) * c.v * dt * 0.7; c.z += Math.sin(c.h) * c.v * dt * 0.7;
-        c.err += (9 + c.v * 0.55) * dt; c.ratio = Math.min(1, c.ratio + dt * 0.03);
+        const grow = (9 + c.v * 0.55) * dt; c.ratio = Math.min(1, (c.err * c.ratio + grow) / (c.err + grow)); c.err += grow;
         if (c.err > 2400 || w.time - c.seen > 150) w.contacts[side].delete(id);
       }
     }
@@ -133,7 +140,7 @@ function sense(w, side, e) {
 
   const list = w.contacts[side], old = list.get(e.id);
   if (err === Infinity || !by) { if (old) { old.live = false; old.dwell = 0; } return; }
-  const c = old ?? add(w, side, e, err);
+  const c = old ?? add(w, side, e, err, ratio, axis);
   if (!old) w.log(side, `${by.name}: contact, bearing ${String(bearing(headingTo(by.from, e))).padStart(3, '0')}`, 'info', c);
   c.live = true; c.seen = w.time; c.dwell += EVERY;
   if (!sees) err = Math.max(55, err / (1 + c.dwell / 22));
@@ -144,39 +151,74 @@ function sense(w, side, e) {
   if ((sees && c.err < 160) || (c.err < 130 && c.dwell > 14)) c.cls = e.cls;
 }
 
-/** @param {World} w @param {Side} side @param {Unit} e @param {number} err @returns {Contact} */
-function add(w, side, e, err) {
+/** @param {World} w @param {Side} side @param {Unit} e @param {number} err @param {number} [ratio] @param {number} [axis] @returns {Contact} */
+function add(w, side, e, err, ratio = 1, axis = 0) {
   const ang = w.rand() * TAU;
   /** @type {Contact} */
-  const c = { id: `c${w.nextId++}`, unit: e, x: e.x + Math.cos(ang) * err * 0.55, z: e.z + Math.sin(ang) * err * 0.55, ang, err, ratio: 1, axis: 0, cls: null, domain: null, h: e.h, v: 0, live: true, seen: w.time, dwell: 0 };
+  const c = { id: `c${w.nextId++}`, unit: e, ...guess(e, { ang, err, ratio, axis }), ang, err, ratio, axis, cls: null, domain: null, h: e.h, v: 0, live: true, seen: w.time, dwell: 0 };
   w.contacts[side].set(e.id, c);
   return c;
 }
 
-/** Something gave a unit away, such as a shot or a ping. @param {World} w @param {Side} side @param {Unit} e @param {number} err */
+/** Something gave a unit away, such as a shot or an echo. @param {World} w @param {Side} side @param {Unit} e @param {number} err */
 export function reveal(w, side, e, err) {
   const c = w.contacts[side].get(e.id) ?? add(w, side, e, err);
   c.seen = w.time;
   if (err < c.err) {
     c.err = err; c.ratio = 1; c.h = e.h; c.v = e.v;
-    const k = err <= FIX_ERROR ? 0 : err * 0.55; c.x = e.x + Math.cos(c.ang) * k; c.z = e.z + Math.sin(c.ang) * k;
+    Object.assign(c, guess(e, c));
   }
   return c;
 }
 
-/** Active sonar finds everything nearby and tells everyone where you are. @param {World} w @param {Unit} u */
+/** How far a ping carries between two depths. @param {number} range @param {number} a @param {number} b */
+const carries = (range, a, b) => range * (layer(a, b) < 1 ? PING.layer : 1);
+
+/** Active sonar finds everything nearby, and everyone in earshot learns roughly where it came from. @param {World} w @param {Unit} u */
 export function sensePing(w, u) {
-  w.show({ type: 'ping', x: u.x, z: u.z, r: PING.range, own: u.side }, u.side);
+  w.tell(u.side, { type: 'ping', x: u.x, z: u.z, r: PING.range, own: u.side });
   let found = 0;
-  for (const e of w.units) {
-    if (e.side === u.side || (e.spec.land && !e.spec.sonar)) continue;
-    const d = dist(u, e); if (d >= PING.range * 2 || muffled(w, u, e)) continue;
-    if (!e.spec.land && d < PING.range * (layer(u.depth, e.depth) < 1 ? 0.55 : 1)) {
-      const c = reveal(w, u.side, e, 40); c.domain = domainOf(e); if (d < PING.range * 0.6) c.cls = e.cls; found++;
-    }
-    reveal(w, enemyOf(u.side), u, 60);
+  for (const e of w.of(enemyOf(u.side))) {
+    const d = dist(u, e); if (d >= carries(PING.range, u.depth, e.depth) || muffled(w, u, e)) continue;
+    const c = reveal(w, u.side, e, 40); c.domain = domainOf(e); if (d < PING.range * 0.6) c.cls = e.cls; found++;
   }
+  overhear(w, enemyOf(u.side), u);
   w.log(u.side, found ? `${u.name}: ${found} echo${found > 1 ? 'es' : ''}` : `${u.name}: no echo`, found ? 'good' : 'info', u);
+}
+
+/**
+ * What a side makes of an enemy's ping. Each listener knows the direction well and the distance badly,
+ * so one alone gets a long ellipse. Only bearings that cross pin the ship down: listeners close
+ * together, or in a row with it, hardly help each other.
+ * @param {World} w @param {Side} side @param {Unit} u the one that pinged
+ */
+function overhear(w, side, u) {
+  const ships = w.units.filter((o) => o.side === side && o.spec.sonar > 0 && dist(o, u) < carries(PING.heard, o.depth, u.depth) && !muffled(w, o, u));
+  const buoys = w.weapons.filter((o) => o.kind === 'buoy' && o.side === side && o.state !== 'air' && dist(o, u) < carries(BUOY.heard, 60, u.depth) && !w.terrain.muffled(o, u));
+  /** @type {Vec2[]} */
+  const ears = [...ships, ...buoys]; if (!ears.length) return;
+
+  // Adds up what each one knows as an inverse covariance [xx, xz; xz, zz]. Its axes are those of the ellipse.
+  let xx = 0, xz = 0, zz = 0;
+  for (const o of ears) {
+    const d = Math.max(1, dist(o, u)), h = headingTo(o, u), c = Math.cos(h), s = Math.sin(h), along = (d * PING.far) ** -2, across = (d * PING.wide) ** -2;
+    xx += along * c * c + across * s * s; zz += along * s * s + across * c * c; xz += (along - across) * c * s;
+  }
+  const mid = (xx + zz) / 2, spread = Math.hypot((xx - zz) / 2, xz);
+  const err = Math.max(PING.close, (mid - spread) ** -0.5), ratio = Math.max(PING.close, (mid + spread) ** -0.5) / err, axis = (Math.atan2(2 * xz, xx - zz) + Math.PI) / 2;
+
+  const old = w.contacts[side].get(u.id), c = old ?? add(w, side, u, err, ratio, axis);
+  // `ang` stays, so the guess is wrong the same way every time. Otherwise a few pings would average out to the true place.
+  const p = guess(u, { ang: c.ang, err, ratio, axis });
+  c.seen = w.time;
+  if (!old) {
+    c.live = false; c.h = 0; // heard once, nobody is tracking it
+    w.log(side, `${ships[0]?.name ?? 'Buoy'}: ping, bearing ${String(bearing(headingTo(ears[0], p))).padStart(3, '0')}`, 'warn', p);
+  }
+  if (!old || err < c.err || err * err * ratio < c.err * c.err * c.ratio) { Object.assign(c, p, { err, ratio, axis }); if (err < 500) { c.h = u.h; c.v = u.v; } }
+  // The effect must not say more than the contact does, so the true place is only for those who see the ship.
+  const seen = c.live && c.err <= FIX_ERROR;
+  w.tell(side, { type: 'ping', ...(seen ? { x: u.x, z: u.z } : { ...p, ears: ears.map(({ x, z }) => ({ x, z })) }), r: PING.range, own: u.side });
 }
 
 /** @param {World} w @param {Contact} c @returns {ContactView} */
