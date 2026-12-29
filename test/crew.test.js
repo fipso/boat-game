@@ -89,7 +89,7 @@ test('crew orders are checked like any other', () => {
   const w = arena([{ cls: 'attackSub', name: 'S', x: 0, z: 0, h: 0, depth: 60, crew: { attack: 0 } }], [{ cls: 'frigate', name: 'E', x: 3000, z: 0, h: 0 }]), [s, e] = w.units;
   for (const station of ['sonar', 'attack', '__proto__', 'toString', null, 7]) crew(w, s.id, /** @type {any} */ (station));
   crew(w, e.id, 'attack'); crew(w, s.id, 'follow', true, e.id); crew(w, s.id, 'follow'); run(w, 5);
-  assert.deepEqual(s.duty, { attack: false, sonar: false, dodge: true }); assert.equal(e.duty.attack, false); assert.equal(s.leader, null);
+  assert.deepEqual(s.duty, { attack: false, sonar: false, dodge: true, helo: false }); assert.equal(e.duty.attack, false); assert.equal(s.leader, null);
 });
 
 test('every vessel starts with crew levels that exist', () => {

@@ -91,7 +91,7 @@ export class Sound {
     const music = node(master), veil = ctx.createBiquadFilter(); veil.frequency.value = 20000; veil.connect(music); const duck = node(veil);
     const bed = (/** @type {Recipe} */ n, /** @type {AudioNode} */ to) => new Bed(ctx, /** @type {AudioBuffer} */ (this.bank[n]), to);
     return { ctx, master, effects, ui, air, ear, world, send, music, veil, duck, score: new Music(ctx, this.bank, duck),
-      beds: { sea: bed('sea', air), surf: bed('surf', air), wind: bed('wind', air), deep: bed('deep', air), engine: bed('engine', world), wash: bed('wash', world), rocket: bed('rocket', world), screw: bed('screw', world) } };
+      beds: { sea: bed('sea', air), surf: bed('surf', air), wind: bed('wind', air), deep: bed('deep', air), engine: bed('engine', world), wash: bed('wash', world), rocket: bed('rocket', world), screw: bed('screw', world), rotor: bed('rotor', world) } };
   }
 
   // ---- mixer
@@ -171,7 +171,7 @@ export class Sound {
       case 'shell': if (e.kind === 'buoy') { this.at('thunk', /** @type {any} */ (e), { gain: 0.8, floor: 0.1 }); this.at('plop', { x: e.tx, z: e.tz }, { gain: 0.8, delay: e.T / (s.latest?.scale ?? 1) }); } else { this.at('gun', /** @type {any} */ (e), e.heavy ? { gain: 1, floor: 0.14, rate: 0.62, every: 0.15 } : { gain: 0.8, floor: 0.06 }); if (near) this.heat = Math.max(this.heat, 12); } break;
       case 'turret': this.at('turret', /** @type {any} */ (e), { gain: 0.6, floor: 0.1, every: 0.2 }); this.heat = 22; break;
       case 'decoy': this.at('fizz', /** @type {any} */ (e), { gain: 0.6, floor: 0.12 }); break;
-      case 'ping': this.at(e.own === s.welcome?.side ? 'ping' : 'pingFoe', /** @type {any} */ (e), { gain: 0.8, floor: 0.3, every: 0.4 }); break;
+      case 'ping': this.at(e.own === s.welcome?.side ? 'ping' : 'pingFoe', /** @type {any} */ (e), { gain: 0.8, floor: 0.3, every: 0.4, rate: e.air ? 1.2 : 1 }); break;
       case 'sunk': this.at('sinking', /** @type {any} */ (e), { gain: 1, floor: 0.35, delay: 0.7 }); if (e.depth < 20) this.at('boomHull', /** @type {any} */ (e), { gain: 1.3, floor: 0.35 }); this.dip(); break;
       case 'log': if (e.level === 'warn') this.play('notice', { gain: 0.4, every: 1.5 }); break;
     }
@@ -198,10 +198,10 @@ export class Sound {
 
   /** The console answers what the player does. @param {ReturnType<Sound['look']>} was @param {ReturnType<Sound['look']>} now @param {Command[]} orders */
   console(was, now, orders) {
-    const g = this.game, fired = orders.some((o) => o.type === 'torpedo' || o.type === 'missile' || o.type === 'buoy' || o.type === 'gun');
+    const g = this.game, fired = orders.some((o) => o.type === 'torpedo' || o.type === 'missile' || o.type === 'buoy' || o.type === 'gun' || o.type === 'helo');
     if (now.picked !== was.picked && now.picked) this.play('select', { gain: 0.42, rate: g.selected.length > 1 ? 1.335 : [1, 1.1225, 1.26][g.units.findIndex((u) => u.id === g.selected[0])] ?? 1 });
     if (now.fish !== was.fish && now.fish !== null) this.play('select', { gain: 0.42, rate: 1.5 });
-    if (now.arm !== was.arm) { if (now.arm) this.play('arm', { gain: 0.55, rate: { torpedo: 0.84, missile: 1, gun: 0.75, buoy: 1.19 }[now.arm] }); else if (!fired) this.play('disarm', { gain: 0.45 }); }
+    if (now.arm !== was.arm) { if (now.arm) this.play('arm', { gain: 0.55, rate: { torpedo: 0.84, missile: 1, gun: 0.75, buoy: 1.19, helo: 1.335 }[now.arm] }); else if (!fired) this.play('disarm', { gain: 0.45 }); }
     else if (now.mode !== was.mode) this.play('toggle', { gain: 0.6, rate: { direct: 1.1, search: 1, wait: 0.88 }[now.mode] }); else if (now.pattern !== was.pattern) this.play('notch', { gain: 0.7 });
     if (now.salvo !== was.salvo && now.picked === was.picked) this.play('notch', { gain: 0.7, rate: 0.9 + 0.04 * now.salvo });
     // The depth line clicks every ten metres, lower as it goes down, and rings at the marked depths.
@@ -214,6 +214,8 @@ export class Sound {
       if (type === 'move' || type === 'steer' || type === 'wake') this.play('order', { gain: 0.5, rate: o.queue ? 1.1225 : 1 });
       else if (type === 'speed') { const rate = [0.75, 0.84, 1, 1.19][o.level] ?? 1; this.play('bell', { gain: 0.32, rate }); if (o.level) this.play('bell', { gain: 0.4, rate, delay: 0.17, every: 0 }); }
       else if (type === 'depth') { const u = g.units.find((v) => v.id === o.unit); this.play('vent', { gain: 0.4, rate: u && o.depth < u.depth ? 1.3 : 0.9 }); }
+      else if (type === 'helo') this.play('order', { gain: 0.5, rate: 1.26 }); else if (type === 'recall') this.play('order', { gain: 0.5, rate: 0.84 });
+      else if (type === 'tow') { this.play('toggle', { gain: 0.6, rate: o.on ? 1 : 0.88 }); this.play('vent', { gain: 0.18, rate: o.on ? 0.7 : 0.9 }); }
       else if (type === 'crew') this.play('toggle', { gain: 0.6, rate: o.on ? 1.1 : 0.88 });
       else if (type === 'stop' || type === 'ceasefire') this.play('disarm', { gain: 0.5 }); else if (type === 'radar' || type === 'posture' || type === 'gun') this.play('toggle', { gain: 0.6 });
     }
@@ -258,14 +260,14 @@ export class Sound {
   /** One loop per kind of machinery, placed where most of it is. */
   vessels() {
     const r = this.rig, s = this.game.session, u = this.under; if (!r) return;
-    const sum = () => ({ level: 0, pan: 0, rate: 0 }), engine = sum(), wash = sum(), rocket = sum(), screw = sum();
+    const sum = () => ({ level: 0, pan: 0, rate: 0 }), engine = sum(), wash = sum(), rocket = sum(), screw = sum(), rotor = sum();
     const add = (/** @type {ReturnType<typeof sum>} */ t, /** @type {number} */ g, /** @type {number} */ pan, /** @type {number} */ rate) => { t.level += g; t.pan += pan * g; t.rate += rate * g; };
     for (const v of [...s.units, ...s.contacts]) {
       if (!v.cls || isFort(v.cls) || ('err' in v && v.err > FIX_ERROR + 15)) continue;
       const spec = UNITS[v.cls], p = this.place(v.x, v.z), load = clamp(v.v / (spec.knots * KNOT), 0, 1), dry = 1 - smoothstep(3, 14, v.depth), heft = (150 / spec.length) ** 0.35;
       add(engine, p.gain * (0.12 + 0.5 * load) * (spec.sub ? 0.25 + 0.35 * u : dry), p.pan, (0.72 + 0.7 * load) * heft); add(wash, p.gain * load ** 1.4 * 0.75 * dry, p.pan, 0.85 + 0.35 * load);
     }
-    for (const w of s.weapons) { if (w.kind === 'missile' || w.kind === 'sam') { const p = this.place(w.x, w.z); add(rocket, p.gain * 0.6, p.pan, w.kind === 'sam' ? 1.25 : 1); } else if (w.kind === 'torpedo' && w.state !== 'sleep') { const p = this.place(w.x, w.z); add(screw, p.gain * (0.16 + 0.3 * u), p.pan, 1); } }
-    for (const [bed, t, max] of /** @type {const} */ ([[r.beds.engine, engine, 0.5], [r.beds.wash, wash, 0.5], [r.beds.rocket, rocket, 0.6], [r.beds.screw, screw, 0.35]])) bed.set(Math.min(max, t.level), t.level ? t.pan / t.level : 0, t.level ? t.rate / t.level : 1, 0.15);
+    for (const w of s.weapons) { if (w.kind === 'missile' || w.kind === 'sam') { const p = this.place(w.x, w.z); add(rocket, p.gain * 0.6, p.pan, w.kind === 'sam' ? 1.25 : 1); } else if (w.kind === 'torpedo' && w.state !== 'sleep') { const p = this.place(w.x, w.z); add(screw, p.gain * (0.16 + 0.3 * u), p.pan, 1); } else if (w.kind === 'helo') { const p = this.place(w.x, w.z); add(rotor, p.gain * 0.55, p.pan, 1 + 0.0006 * (w.v ?? 0)); } }
+    for (const [bed, t, max] of /** @type {const} */ ([[r.beds.engine, engine, 0.5], [r.beds.wash, wash, 0.5], [r.beds.rocket, rocket, 0.6], [r.beds.screw, screw, 0.35], [r.beds.rotor, rotor, 0.45]])) bed.set(Math.min(max, t.level), t.level ? t.pan / t.level : 0, t.level ? t.rate / t.level : 1, 0.15);
   }
 }

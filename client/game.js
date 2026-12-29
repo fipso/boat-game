@@ -1,4 +1,4 @@
-import { BUOY, DEPTH_STOPS, FIX_ERROR, FORMATION, isFort, MISSILE_DEPTH, TORPEDO, UNITS } from '../shared/config.js';
+import { BUOY, DEPTH_STOPS, FIX_ERROR, FORMATION, HELO, isFort, MISSILE_DEPTH, SAM, TORPEDO, turnRadius, UNITS } from '../shared/config.js';
 import { bend, createNav, planCourse, searchPattern } from '../shared/course.js';
 import { clamp, dist, headingTo } from '../shared/math.js';
 /** @import { ContactView, FortView, SearchPattern, Station, TorpedoMode, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
@@ -6,7 +6,7 @@ import { clamp, dist, headingTo } from '../shared/math.js';
 /** @import { World3D } from './view/world3d.js' */
 /** @import { Terrain } from '../shared/terrain.js' */
 
-/** @typedef {'torpedo' | 'missile' | 'gun' | 'buoy'} Arm */
+/** @typedef {'torpedo' | 'missile' | 'gun' | 'buoy' | 'helo'} Arm */
 /** @typedef {{ unit: UnitView, path: Vec2[], end: Vec2 & { h: number } }} Plan */
 
 /** What the player has selected and is about to do. Input writes it; the overlay and HUD read it. */
@@ -61,21 +61,25 @@ export class Game {
   prune() {
     this.selected = this.selected.filter((id) => this.units.some((u) => u.id === id));
     if (this.fish !== null && !this.session.weapons.some((w) => w.id === this.fish)) this.fish = null;
+    if (this.arm === 'helo') { const u = this.shooter(); if (!u || !this.flies(u)) this.disarm(); }
     if (!this.selected.length && this.fish === null && this.units.length && !this.menu) this.selected = [this.units[0].id];
   }
 
   /** @param {UnitView} u @param {Arm} arm */
-  carries(u, arm) { const s = UNITS[u.cls]; return arm === 'torpedo' ? s.tubes > 0 : arm === 'missile' ? s.missiles > 0 : arm === 'gun' ? s.gun > 0 : s.buoys > 0; }
+  carries(u, arm) { const s = UNITS[u.cls]; return arm === 'torpedo' ? s.tubes > 0 : arm === 'missile' ? s.missiles > 0 : arm === 'gun' ? s.gun > 0 : arm === 'helo' ? !!s.pad : s.buoys > 0; }
   /** The selected vessel that will fire. @param {Arm | null} [arm] @returns {UnitView | undefined} */
   shooter(arm = this.arm) {
     if (!arm) return undefined;
     const can = this.picked.filter((u) => this.carries(u, arm));
-    return can.find((u) => (arm === 'torpedo' ? u.tubes.some((t) => t >= 1) : arm === 'missile' ? u.missiles > 0 : arm === 'buoy' ? u.buoys > 0 : true)) ?? can[0];
+    return can.find((u) => (arm === 'torpedo' ? u.tubes.some((t) => t >= 1) : arm === 'missile' ? u.missiles > 0 : arm === 'buoy' ? u.buoys > 0 : arm === 'helo' ? this.flies(u) : true)) ?? can[0];
   }
+  /** Whether its helicopter can be sent somewhere now. @param {UnitView} u */
+  flies(u) { return u.helo?.state === 'ready' || u.helo?.state === 'out'; }
   /** @param {Arm} arm */
   toggleArm(arm) {
     if (this.arm === arm) return this.disarm();
     if (!this.shooter(arm)) { const u = this.units.find((o) => this.carries(o, arm)); if (!u) return; this.select([u.id]); }
+    if (arm === 'helo') { const u = this.shooter(arm); if (!u || !this.flies(u)) return; }
     this.arm = arm; this.pinned = null; this.fish = null;
   }
   disarm() { this.arm = null; this.pinned = null; }
@@ -93,7 +97,7 @@ export class Game {
   fireMissiles(u, p, c) { this.session.order({ type: 'missile', unit: u.id, x: p.x, z: p.z, contact: c?.id ?? null, count: this.salvo(u) }); }
 
   /** @param {UnitView} u @param {Arm} arm */
-  range(u, arm) { const s = UNITS[u.cls]; return arm === 'torpedo' ? TORPEDO.range : arm === 'missile' ? s.missileRange : arm === 'gun' ? s.gun : BUOY.range; }
+  range(u, arm) { const s = UNITS[u.cls]; return arm === 'torpedo' ? TORPEDO.range : arm === 'missile' ? s.missileRange : arm === 'gun' ? s.gun : arm === 'helo' ? HELO.range : BUOY.range; }
 
   // ---- hit tests in screen space
 
@@ -131,6 +135,16 @@ export class Game {
     return this.session.weapons.find((w) => { if (!w.own || w.kind !== 'torpedo') return false; const p = this.view.project(w.x, w.y, w.z); return Math.hypot(p.x - x, p.y - y) < 18; });
   }
 
+  /** Own helicopter in the air under the cursor. @param {number} x @param {number} y @returns {WeaponView | undefined} */
+  heloAt(x, y) {
+    const reach = Math.max(16, (8 / this.view.cam.H) * this.view.height);
+    return this.session.weapons.find((w) => { if (!w.own || w.kind !== 'helo' || w.state === 'rise' || w.state === 'land') return false; const p = this.view.project(w.x, w.y, w.z); return Math.hypot(p.x - x, p.y - y) < reach; });
+  }
+  /** Too shallow for the helicopter's sonar. @param {Vec2} p */
+  shallow(p) { return this.terrain.height(p.x, p.z) > -37; }
+  /** Whether an enemy you know of could shoot the helicopter down there. @param {Vec2} p */
+  exposed(p) { return this.session.contacts.some((c) => c.cls && UNITS[c.cls].sams > 0 && dist(c, p) < (UNITS[c.cls].reach ?? SAM.range)); }
+
   // ---- planning
 
   /** Destination per vessel, keeping the group's shape. @param {Vec2} to @param {number | null} h @returns {{ unit: UnitView, to: Vec2 }[]} */
@@ -145,7 +159,7 @@ export class Game {
     this.plans = this.formation(m.to, m.h).map(({ unit, to }) => {
       const route = m.queue ? this.session.paths.get(unit.id) : undefined, last = route && route.length > 1 ? route[route.length - 1] : null;
       const from = last && route ? { ...last, h: headingTo(route[route.length - 2], last) } : unit;
-      return { unit, ...planCourse(this.nav, from, to, UNITS[unit.cls].turnRadius, m.h) };
+      return { unit, ...planCourse(this.nav, from, to, turnRadius(UNITS[unit.cls], unit.tow), m.h) };
     });
   }
   commitMove() {
@@ -173,6 +187,7 @@ export class Game {
     if (this.arm === 'torpedo') { const t = this.torpedoPlan(); if (t) this.session.order({ type: 'torpedo', unit: t.unit.id, path: t.path, mode: this.mode, pattern: this.pattern }); }
     else if (this.arm === 'missile') this.fireMissiles(u, p, c);
     else if (this.arm === 'gun') this.session.order({ type: 'gun', unit: u.id, x: p.x, z: p.z, contact: c?.id ?? null });
+    else if (this.arm === 'helo') { if (dist(u, p) > HELO.range || this.shallow(p)) return; this.session.order({ type: 'helo', unit: u.id, x: p.x, z: p.z }); }
     else this.session.order({ type: 'buoy', unit: u.id, x: p.x, z: p.z });
     this.pinned = null; if (!keep && this.arm !== 'buoy' && this.arm !== 'missile') this.disarm();
   }
@@ -181,7 +196,9 @@ export class Game {
   attack(c) {
     for (const u of this.picked) {
       const s = UNITS[u.cls], d = dist(u, c), T = (d / TORPEDO.speed) * 0.75, aim = { x: c.x + Math.cos(c.h) * c.v * T, z: c.z + Math.sin(c.h) * c.v * T };
-      if (c.domain !== 'sub' && s.gun && d < s.gun && c.err < 300) this.session.order({ type: 'gun', unit: u.id, x: c.x, z: c.z, contact: c.id });
+      // Beyond a quick torpedo shot the helicopter goes, and the ship stays out of it.
+      if (c.domain === 'sub' && this.flies(u) && u.helo?.loaded && d > 2200 && d < HELO.range && !this.shallow(c)) this.session.order({ type: 'helo', unit: u.id, x: c.x, z: c.z });
+      else if (c.domain !== 'sub' && s.gun && d < s.gun && c.err < 300) this.session.order({ type: 'gun', unit: u.id, x: c.x, z: c.z, contact: c.id });
       else if (c.domain !== 'sub' && u.missiles && d < s.missileRange && (!s.sub || u.depth <= MISSILE_DEPTH)) this.fireMissiles(u, c, c);
       else if (u.torpedoes && c.domain !== 'land') this.session.order({ type: 'torpedo', unit: u.id, path: bend(u, { x: u.x + (aim.x - u.x) * 0.85, z: u.z + (aim.z - u.z) * 0.85 }, { x: (u.x + aim.x) / 2, z: (u.z + aim.z) / 2 }), mode: 'search', pattern: 'snake' });
     }
@@ -197,6 +214,11 @@ export class Game {
   }
   /** Sends the selected vessels after another one. @param {UnitView} lead */
   followTo(lead) { for (const u of this.picked) if (u !== lead) this.session.order({ type: 'crew', unit: u.id, station: 'follow', on: true, leader: lead.id }); }
+
+  /** Streams the towed sonar of the selected vessels, or hauls it in. @param {UnitView[]} [units] */
+  toggleTow(units = this.picked) { const able = units.filter((u) => u.tow), on = !able.every((u) => u.tow?.on); for (const u of able) this.session.order({ type: 'tow', unit: u.id, on }); }
+  /** Calls the helicopters of the selected vessels back. */
+  recall() { for (const u of this.picked) if (u.helo?.state === 'out') this.session.order({ type: 'recall', unit: u.id }); }
 
   // ---- diving
 

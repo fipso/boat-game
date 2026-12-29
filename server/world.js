@@ -1,10 +1,11 @@
-import { DEPTH_STOPS, DRAFT, KNOT, PING, SPEED_LEVELS, TICK, UNITS } from '../shared/config.js';
+import { DEPTH_STOPS, DRAFT, KNOT, PING, SPEED_LEVELS, TICK, TOW, turnRadius, UNITS } from '../shared/config.js';
 import { createNav, planCourse } from '../shared/course.js';
 import { angleDiff, approach, clamp, dist, headingTo, rng } from '../shared/math.js';
 import { createTerrain } from '../shared/terrain.js';
 import { stepAi } from './ai.js';
 import { assign, stationSpeed, stepCrew, takeHelm } from './crew.js';
 import { stepForts } from './forts.js';
+import { hangar, orderHelo, recall, stepDeck } from './helo.js';
 import { hidden, muffled, sensePing, stepSensors } from './sensors.js';
 import { dropBuoy, fireGun, fireTorpedo, orderSalvo, steerTorpedo, stepWeapons, wakeTorpedo } from './weapons.js';
 /** @import { Command, GameEvent, Posture, Side, Station, UnitClass, UnitSpec, Vec2 } from '../shared/types.js' */
@@ -51,6 +52,8 @@ import { dropBuoy, fireGun, fireTorpedo, orderSalvo, steerTorpedo, stepWeapons, 
  * @property {Vec2 | null} slot         Where following last sent it.
  * @property {number} alert      Until this time the sonar crew may ping.
  * @property {import('./crew.js').Dodge | null} dodge  Set while the crew steers clear of a torpedo.
+ * @property {import('./helo.js').Hangar | null} helo
+ * @property {{ on: boolean, out: number, depth: number } | null} tow  Towed sonar: the order, how much of the cable is out and how deep the end hangs.
  * @property {import('./ai.js').Brain | null} ai
  */
 
@@ -83,14 +86,17 @@ export class World {
     this.auto = { blue: false, red: true };
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) for (const s of /** @type {Spawn[]} */ ([...mission.units[side], ...(mission.forts?.[side] ?? [])])) {
       const spec = UNITS[s.cls], land = !!spec.land;
-      this.units.push({
+      /** @type {Unit} */
+      const u = {
         id: this.nextId++, side, cls: s.cls, spec, name: s.name, x: s.x, z: s.z, y: land ? this.terrain.height(s.x, s.z) : 0, h: s.h, v: 0,
         depth: s.depth ?? 0, depthOrder: s.depth ?? 0, hp: spec.hp, level: 2, radar: spec.radar > 0 && (land || side === 'blue'), posture: 'defend',
         tubes: Array(spec.tubes).fill(1), torpedoes: spec.torpedoes, missiles: spec.missiles, sams: spec.sams, turrets: spec.turrets.map(() => ({ target: null, ready: 0 })), buoys: spec.buoys,
-        path: [], pathV: 0, gun: null, salvos: [], rippled: 0, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0 },
-        crew: { ...spec.crew, ...s.crew }, duty: { attack: false, sonar: false, dodge: (s.crew?.dodge ?? spec.crew.dodge) > 0 }, leader: null, slot: null, dodge: null, alert: -1,
-        ai: land ? null : s.patrol ? { patrol: s.patrol, leg: 0, next: 0, evade: 0, strike: 20 } : { patrol: [], leg: 0, next: 0, evade: 0, strike: 20 },
-      });
+        path: [], pathV: 0, gun: null, salvos: [], rippled: 0, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0, helo: 0 },
+        crew: { ...spec.crew, ...s.crew }, duty: { attack: false, sonar: false, dodge: (s.crew?.dodge ?? spec.crew.dodge) > 0, helo: (s.crew?.helo ?? spec.crew.helo) > 0 }, leader: null, slot: null, dodge: null, alert: -1,
+        helo: null, tow: spec.tow ? { on: false, out: 0, depth: 0 } : null,
+        ai: land ? null : { patrol: s.patrol ?? [], leg: 0, next: 0, evade: 0, strike: 20, hide: 0 },
+      };
+      u.helo = hangar(u); this.units.push(u);
     }
   }
 
@@ -130,6 +136,7 @@ export class World {
     for (const k of /** @type {(keyof Unit['cd'])[]} */ (Object.keys(u.cd))) u.cd[k] -= dt;
     for (let i = 0; i < u.tubes.length; i++) if (u.tubes[i] < 1 && u.torpedoes > u.tubes.filter((t) => t >= 1).length) u.tubes[i] = Math.min(1, u.tubes[i] + dt / 16);
     if (s.land) return;
+    stepDeck(this, u, dt); this.tow(u, dt);
 
     const reach = Math.max(20, u.v * 0.8);
     while (u.path.length > 1 && (dist(u, u.path[0]) < reach || dist(u, u.path[1]) < dist(u, u.path[0]))) u.path.shift();
@@ -139,9 +146,9 @@ export class World {
       const goal = u.path[0], left = u.path.length * 24;
       if (u.path.length === 1 && dist(u, goal) < 16) { u.path = []; u.pathV++; }
       else {
-        want = Math.min(lead ? stationSpeed(u, lead, top) : top * SPEED_LEVELS[u.level].f, Math.sqrt(2 * s.accel * left) + 2);
+        want = Math.min(lead ? stationSpeed(u, lead, top) : top * SPEED_LEVELS[u.level].f, Math.sqrt(2 * s.accel * left) + 2, u.tow?.out ? TOW.knots * KNOT : Infinity);
         const turn = angleDiff(u.h, headingTo(u, goal));
-        const rate = (Math.max(u.v, 5) / s.turnRadius) * 1.25;
+        const rate = (Math.max(u.v, 5) / turnRadius(s, u.tow)) * 1.25;
         u.h += clamp(turn * 3, -rate, rate) * dt;
       }
     }
@@ -164,6 +171,17 @@ export class World {
     }
   }
 
+  /** Pays out the towed sonar or hauls it in. @param {Unit} u @param {number} dt */
+  tow(u, dt) {
+    const t = u.tow; if (!t || (!t.on && !t.out)) return;
+    const water = this.towDepth(u), was = t.out;
+    if (t.on && water < TOW.shoal) { t.on = false; this.log(u.side, `${u.name}: too shallow for the towed sonar, hauling it in`, 'warn', u); }
+    t.depth = clamp(water - 15, 0, TOW.depth); t.out = approach(t.out, t.on ? 1 : 0, dt / TOW.out);
+    if (t.out !== was && t.out === (t.on ? 1 : 0)) this.log(u.side, `${u.name}: towed sonar ${t.on ? 'is listening' : 'is back on board'}`, t.on ? 'good' : 'info', u);
+  }
+  /** Water under the ship and under the end of its cable. @param {Unit} u */
+  towDepth(u) { return -Math.max(this.terrain.height(u.x, u.z), this.terrain.height(u.x - Math.cos(u.h) * TOW.back, u.z - Math.sin(u.h) * TOW.back)); }
+
   /** Keeps hulls from overlapping. @param {Unit} a @param {Unit} b */
   nudge(a, b) {
     if (a.spec.land || b.spec.land || Math.abs(a.depth - b.depth) > 22) return;
@@ -177,7 +195,7 @@ export class World {
   sailTo(u, to, heading = null, queue = false) {
     const last = queue && u.path.length > 1 ? u.path[u.path.length - 1] : null;
     const from = last ? { ...last, h: headingTo(u.path[u.path.length - 2], last) } : { x: u.x, z: u.z, h: u.h };
-    const { path } = planCourse(this.nav, from, to, u.spec.turnRadius, heading);
+    const { path } = planCourse(this.nav, from, to, turnRadius(u.spec, u.tow), heading);
     u.path = last ? u.path.concat(path) : path;
     u.pathV++;
     if (u.level === 0) u.level = 2;
@@ -222,6 +240,12 @@ export class World {
       case 'gun': return void fireGun(this, u, c, c.contact ?? null);
       case 'ceasefire': u.gun = null; u.duty.attack = false; return;
       case 'buoy': return dropBuoy(this, u, c);
+      case 'helo': return void orderHelo(this, u, this.inside(c));
+      case 'recall': if (u.helo?.out) recall(this, u.helo.out); return;
+      case 'tow':
+        if (u.tow && c.on && !u.tow.on && this.towDepth(u) < TOW.shoal) this.log(side, `${u.name}: too shallow here for the towed sonar`, 'warn', u);
+        else if (u.tow) u.tow.on = !!c.on;
+        return;
       case 'ping': if (u.cd.ping <= 0) { u.cd.ping = PING.cooldown; sensePing(this, u); } return;
       case 'radar': if (u.spec.radar) u.radar = !!c.on; return;
       case 'posture': if (['hold', 'defend'].includes(c.posture)) u.posture = c.posture; return;

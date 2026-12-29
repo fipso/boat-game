@@ -1,8 +1,9 @@
 import { dist, headingTo } from '../shared/math.js';
 import { aimAhead, incoming } from './crew.js';
+import { covered, orderHelo } from './helo.js';
 import { sensePing } from './sensors.js';
 import { dropBuoy, fireGun, fireMissile, fireTorpedo } from './weapons.js';
-import { PING } from '../shared/config.js';
+import { HELO, PING, THERMAL_LAYER } from '../shared/config.js';
 /** @import { Side, Vec2 } from '../shared/types.js' */
 /** @import { Unit, World } from './world.js' */
 
@@ -15,6 +16,7 @@ import { PING } from '../shared/config.js';
  * @property {number} next     Time of the next decision.
  * @property {number} evade    Running from a torpedo until this time.
  * @property {number} strike   Earliest time for the next attack.
+ * @property {number} hide     Slipping away from a helicopter until this time.
  */
 
 /** @param {World} w @param {Side} side */
@@ -31,10 +33,15 @@ function think(w, u, b) {
       w.sailTo(u, w.inside({ x: u.x + Math.cos(away) * 1700, z: u.z + Math.sin(away) * 1700 }));
       if (u.spec.sub) u.depthOrder = u.depth > 120 ? 70 : 190;
       b.evade = w.time + 14;
+      // Whoever fired is somewhere behind the torpedo.
+      const from = w.inside({ x: fish.x - Math.cos(fish.h) * 1400, z: fish.z - Math.sin(fish.h) * 1400 }); if (idle(u) && !covered(w, u.side, from)) orderHelo(w, u, from);
     }
+    if (u.tow) u.tow.on = false;
     u.level = 3; return;
   }
   if (w.time < b.evade) return;
+  if (u.spec.sub && slipAway(w, u, b)) return;
+  if (u.helo || u.tow) searchDeep(w, u);
 
   if (!u.spec.sub && u.torpedoes > 0 && huntSub(w, u, b)) return;
 
@@ -78,6 +85,25 @@ function think(w, u, b) {
     const hurt = u.hp < u.spec.hp * 0.4, keep = hurt || u.missiles > 0 ? 4200 : 1500, a = headingTo(foe, u) + (w.rand() < 0.5 ? 0.5 : -0.5);
     w.sailTo(u, w.inside({ x: foe.x + Math.cos(a) * keep, z: foe.z + Math.sin(a) * keep }));
   }
+}
+
+/** Helicopter on deck, fuelled and armed. @param {Unit} u */
+const idle = (u) => !!u.helo && !u.helo.out && !u.helo.lost && u.helo.wait <= 0 && u.helo.stock > 0;
+
+/** A helicopter that pings close by has found the submarine or soon will. It crosses the thermal layer and leaves. @param {World} w @param {Unit} u @param {Brain} b */
+function slipAway(w, u, b) {
+  if (w.time < b.hide) return true;
+  const o = w.weapons.find((k) => k.kind === 'helo' && k.side !== u.side && k.flight?.heard && dist(k, u) < HELO.ping * 1.2); if (!o) return false;
+  const h = headingTo(o, u) + (w.rand() - 0.5) * 1.2;
+  u.depthOrder = (o.dome ?? 0) > THERMAL_LAYER ? 90 : 190; u.level = dist(o, u) < 900 ? 3 : 2; b.hide = w.time + 22;
+  w.sailTo(u, w.inside({ x: u.x + Math.cos(h) * 1800, z: u.z + Math.sin(h) * 1800 })); return true;
+}
+
+/** Sends the helicopter after a submarine and tows the sonar while no ship is near that it would have to run from. @param {World} w @param {Unit} u */
+function searchDeep(w, u) {
+  const near = [...w.contacts[u.side].values()];
+  if (u.tow) u.tow.on = w.towDepth(u) > 160 && !near.some((c) => c.domain === 'surface' && dist(u, c) < 6500);
+  const c = near.find((k) => k.domain === 'sub' && k.err < 1200 && dist(u, k) < HELO.range && !covered(w, u.side, k)); if (c && idle(u)) orderHelo(w, u, c);
 }
 
 /** Surface ships close on a submarine contact, pin it down with buoys and pings, then attack. @param {World} w @param {Unit} u @param {Brain} b */

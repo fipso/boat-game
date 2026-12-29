@@ -139,6 +139,9 @@ export const RECIPES = {
   rocket: () => { const r = rng(260), low = brown(r), a = new Filter(), b = new Filter(); return loop(tone(3.5, (t) => { const w = r() * 2 - 1; return (a.run(w, 1100, 0.8).low * 1.2 + b.run(w, 3200).high * 0.12) * (0.8 + 0.6 * clamp(low(), -1, 1)); }), 0.5, 0.6); },
   screw: () => { const r = rng(270), a = new Filter(); return loop(tone(2.5, (t) => { const beat = 0.62 + 0.38 * Math.sin(TAU * 36 * t); return (0.4 * Math.sin(TAU * 820 * t) + 0.22 * Math.sin(TAU * 1236 * t) + 0.1 * Math.sin(TAU * 2060 * t) + a.run(r() * 2 - 1, 1500, 1.2).band * 0.5) * beat; }), 0.5, 0.5); },
 
+  // Four blades slapping the air under a turbine.
+  rotor: () => { const r = rng(280), a = new Filter(), b = new Filter(); return loop(tone(4, (t) => { const u = (t * 17) % 1, slap = attack(u, 0.12) * decay(Math.max(0, u - 0.12), 5), w = r() * 2 - 1; return a.run(w, 420 + 900 * slap, 0.9).low * (0.3 + 1.5 * slap) + Math.sin(TAU * 51 * t) * 0.45 * slap + b.run(w, 2900, 2).band * 0.08 + 0.022 * Math.sin(TAU * 1310 * t); }), 0.5, 0.6); },
+
   // ---- instruments, one pitch each; the score transposes them
   vibe67: () => vibe(67), vibe74: () => vibe(74), vibe81: () => vibe(81),
   wood55: () => wood(55), wood62: () => wood(62), wood69: () => wood(69), wood76: () => wood(76),

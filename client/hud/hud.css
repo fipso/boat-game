@@ -64,7 +64,7 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .noise span { font-size: 11px; color: var(--ink-2); margin-right: 5px; line-height: 12px; }
 
 /* weapons: each one is drawn as the magazine it is */
-.arms { display: flex; width: 790px; } .arms > * { flex: none; } .arms > .grow { flex: 1; }
+.arms { display: flex; width: 880px; } .arms > * { flex: none; } .arms > .grow { flex: 1; }
 #hud .arm { position: relative; height: 138px; padding: 12px 13px; display: grid; grid-template-rows: 16px 1fr 18px; text-align: left; transition: background .16s, color .16s; }
 .arms .cell::before, .arm::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 2px; background: linear-gradient(90deg, var(--cut) 50%, rgb(255 255 255 / .8) 50%); }
 #hud .arm:not(:disabled, .on):hover { background: rgb(255 255 255 / .45); }
@@ -84,11 +84,21 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .modes svg { width: 18px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .fishwrap { position: relative; } #hud .fishwrap .arm { width: 178px; }
 
-.guard { width: 172px; } .guard .cells { margin: 7px 0 6px; display: flex; align-items: center; gap: 14px; } .turrets path { fill: currentColor; transition: fill .3s; } .turrets path.firing { fill: var(--alarm); transition: none; } .posture { margin-top: auto; grid-template-columns: 1fr 1fr; height: 26px; } .posture .lever { width: calc(50% - 4px); }
+.arms > .guard { flex: 1; min-width: 160px; } .guard .cells { margin: 7px 0 6px; display: flex; align-items: center; gap: 14px; } .turrets path { fill: currentColor; transition: fill .3s; } .turrets path.firing { fill: var(--alarm); transition: none; } .posture { margin-top: auto; grid-template-columns: 1fr 1fr; height: 26px; } .posture .lever { width: calc(50% - 4px); }
 .sense { width: 112px; gap: 6px; } .stock svg { margin: auto 0; fill: currentColor; } .stock .empty { opacity: .16; } .stock p { margin: 0; font-size: 12px; } #hud .sense button.switch { display: flex; justify-content: space-between; align-items: center; height: 24px; }
 .rocker { position: relative; width: 38px; height: 18px; background: #b4c0c5; box-shadow: inset 0 1px 3px rgb(23 36 44 / .5); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); } .rocker::after { content: ''; position: absolute; top: 2px; bottom: 2px; left: 2px; width: 16px; background: var(--ink-2); transition: transform .16s, background .16s; } .on > .rocker { background: var(--aqua); } .on > .rocker::after { transform: translateX(18px); background: #fff; }
 #hud .ping { position: relative; margin-top: auto; height: 46px; display: flex; align-items: center; gap: 9px; } .ping svg { width: 44px; height: 44px; flex: none; } .ping circle { fill: none; stroke: var(--ink); } .ping .core { fill: var(--ink); stroke: none; } .ping .cool { stroke: var(--aqua); stroke-width: 3; transform: rotate(-90deg); transform-origin: 22px 22px; } #hud .ping:hover .core { fill: var(--aqua); } #hud .ping:disabled .core { fill: var(--ink-2); }
 .ping small { display: block; font-size: 11px; color: var(--ink-2); }
+
+/* the helicopter: fuel fills its silhouette, torpedoes hang below it */
+.wing { position: relative; } #hud .wing .arm { width: 156px; grid-template-rows: 16px 45px 1fr; } .wing .arm .craft { align-self: end; } .craft { fill: currentColor; } .craft .tank { opacity: .2; } .wing.low .craft path[clip-path] { fill: var(--alarm); } .wing.low .arm.on .craft path[clip-path] { fill: var(--alarm-hi); } .slung { transition: opacity .2s; } .slung.empty { opacity: .16; }
+.wing .foot { display: flex; justify-content: space-between; } .wing .foot .num { color: var(--ink-2); } .wing .arm.on .foot .num { color: #b9c7cf; } #hud .wing:not(.lost) .arm:disabled > * { opacity: .7; }
+.hands { position: absolute; left: 13px; right: 13px; top: 73px; display: flex; gap: 4px; }
+#hud .hands button { flex: 1; height: 26px; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 12px; background: rgb(255 255 255 / .5); clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px); transition: background .16s, color .16s; }
+#hud .hands button:not(:disabled):hover { background: #fff; } #hud .hands button.on { color: #fff; background: #0b7c8c; } #hud .hands button.on:hover { color: #fff; background: #0d8e9f; } #hud .hands button:disabled { opacity: .4; }
+#hud .arm.on + .hands button:not(.on) { color: #fff; background: rgb(255 255 255 / .16); } #hud .arm.on + .hands button:not(.on, :disabled):hover { background: rgb(255 255 255 / .3); } .hands svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
+/* the towed sonar's switch fills while the cable runs out */
+#hud .sense.pair { width: 118px; gap: 2px; } #hud .sense.pair button.switch { height: 22px; } #hud .pair .ping { height: 44px; } #hud [data-tow] > .rocker { background: linear-gradient(90deg, var(--aqua) var(--out, 0%), #b4c0c5 var(--out, 0%)); }
 
 /* ---- glass: words written straight on the sea */
 .glass { color: #fff; text-shadow: 0 0 5px rgb(3 30 48 / .75), 0 1px 1px rgb(3 30 48 / .5); }

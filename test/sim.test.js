@@ -99,7 +99,7 @@ test('a computer battle stays sane and draws blood', () => {
   let lost = 0;
   for (const seed of [1, 2, 3]) {
     const w = new World(missions['clear-water'], seed); w.auto.blue = true;
-    for (const [i, u] of w.of('blue').entries()) u.ai = { patrol: [{ x: -1500, z: 1000 + i * 300 }, { x: 4600, z: -2200 + i * 300 }], leg: -1, next: 0, evade: 0, strike: 0 };
+    for (const [i, u] of w.of('blue').entries()) u.ai = { patrol: [{ x: -1500, z: 1000 + i * 300 }, { x: 4600, z: -2200 + i * 300 }], leg: -1, next: 0, evade: 0, strike: 0, hide: 0 };
     run(w, 15 * 60);
     for (const o of [...w.units, ...w.weapons]) assert.ok(Number.isFinite(o.x + o.z + o.h), 'position is not a number');
     lost += 6 - w.of('blue').length - w.of('red').length;

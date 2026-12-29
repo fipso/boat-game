@@ -7,7 +7,7 @@ import { AMBER, ARMS, BLACK, block, closeIn, DARK, dome, fin, FIN, GLASS, gun, H
 /**
  * Something on deck that turns on its own. `rest` is the heading it returns to, seen from the bow;
  * `reach` and `lift` say where the muzzle is.
- * @typedef {{ kind: 'gun' | 'turret' | 'radar', geo: THREE.BufferGeometry, at: P3, rest: number, reach: number, lift: number }} Mount
+ * @typedef {{ kind: 'gun' | 'turret' | 'radar' | 'helo', geo: THREE.BufferGeometry, at: P3, rest: number, reach: number, lift: number }} Mount
  *
  * `small` holds rails, people and fittings that only show from close by.
  * `from` says where each weapon leaves the vessel, `sits` how deep a surfaced submarine lies in the water.
@@ -77,7 +77,7 @@ function frigate() {
 
   const hangar = k.house(-24.6, d, 0, 18.8, 6.4, 11.4, HAZE, { aft: 0.5, side: 1.1 }); k.add(panel(hangar, 'aft', 0.17, 0.83, 0.02, 0.84, 0x55626a, PLAIN, 0.06)); for (let i = 1; i < 7; i++) k.fit(panel(hangar, 'aft', 0.17, 0.83, 0.12 * i, 0.12 * i + 0.012, SOOT, PLAIN, 0.1));
   k.roofRail(hangar).cells(-29.2, s.sams, 4, 1.25, d + 6.4).buoys(-16.8, d + 6.4, 0, s.buoys, 3); for (const z of [1, -1]) { k.tubes(-25, d, z * 6.65, s.tubes, 0.06).rafts(-21, d + 6.4, z * 3.8, 2); }
-  k.pad(-48, 22, 12.4).add(helicopter(-46.6, d + 0.05, 0));
+  k.pad(-48, 22, 12.4); const [px, pz, py] = s.pad ?? [0, 0, 0]; mounts.push({ kind: 'helo', geo: helicopter(), at: [px, py + 0.05, pz], rest: 0, reach: 0, lift: 0 });
   // Towed sonar in its cradle at the stern, the reason this ship hears so well.
   k.add(block(-60.4, d, 0, 2.6, 0.5, 4.6, DARK), tube([-61.8, d + 1.1, 0], [-59.4, d + 1.1, 0], 0.55, 0.62, AMBER, 14), dome(-59.4, d + 1.1, 0, 0.62, AMBER), block(-61.6, d + 1, 0, 0.7, 0.9, 0.12, AMBER)); k.fit(tube([-60.6, d + 0.9, 1.7], [-60.6, d + 0.9, 2.2], 0.7, 0.7, PALE, 14), tube([-60.6, d + 0.9, -2.2], [-60.6, d + 0.9, -1.7], 0.7, 0.7, PALE, 14));
   k.whips([[-12.6, d + 7, 5], [-12.6, d + 7, -5], [14, d + 7, 5], [14, d + 7, -5]], 7).gear([[-14.6, d + 6.4, 3.2], [-14.6, d + 6.4, -3.2], [23.5, d + 0.5, 4.6, 'locker'], [23.5, d + 0.5, -4.6, 'locker'], [-34.8, d, 4.4, 'fire'], [-34.8, d, -4.4, 'fire'], [35, k.deck(35).y, 3], [35, k.deck(35).y, -3]]);

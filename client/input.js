@@ -35,15 +35,17 @@ export function bindInput(el, game, ui) {
       else game.fire(x, y, e.shiftKey);
       return;
     }
-    const fish = game.fishAt(x, y), unit = game.unitAt(x, y);
-    if (unit) { drag = { kind: 'unit', x, y, ground, unit, moved: false }; if (!e.shiftKey && !game.selected.includes(unit.id)) game.select([unit.id]); }
+    const fish = game.fishAt(x, y), unit = game.unitAt(x, y), helo = game.heloAt(x, y);
+    // Picking up the helicopter means sending it somewhere else.
+    if (helo?.ship !== undefined) { game.select([helo.ship]); if (game.arm !== 'helo') game.toggleArm('helo'); }
+    else if (unit) { drag = { kind: 'unit', x, y, ground, unit, moved: false }; if (!e.shiftKey && !game.selected.includes(unit.id)) game.select([unit.id]); }
     else if (fish) { game.disarm(); game.selected = []; game.fish = fish.id; }
     else drag = { kind: e.shiftKey ? 'box' : 'pan', x, y, ground, moved: false };
   });
 
   el.addEventListener('pointermove', (e) => {
     const x = e.clientX, y = e.clientY; Object.assign(game.mouse, { x, y, over: true });
-    if (!drag) { const u = game.menu ? undefined : game.unitAt(x, y); el.style.cursor = game.arm ? 'crosshair' : u && UNITS[u.cls].sub ? 'ns-resize' : u || game.contactAt(x, y) ? 'pointer' : 'default'; return; }
+    if (!drag) { const u = game.menu ? undefined : game.unitAt(x, y); el.style.cursor = game.arm ? 'crosshair' : !game.menu && game.heloAt(x, y) ? 'pointer' : u && UNITS[u.cls].sub ? 'ns-resize' : u || game.contactAt(x, y) ? 'pointer' : 'default'; return; }
     if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) > 5) {
       drag.moved = true;
       // Pulling a submarine means depth. Pulling a ship just moves the view.
@@ -80,6 +82,7 @@ export function bindInput(el, game, ui) {
     else if (k === '4') game.select(game.units.map((u) => u.id));
     else if (k === 'q') { if (game.arm === 'torpedo') game.cycleMode(); else game.toggleArm('torpedo'); }
     else if (k === 'w') game.toggleArm('missile'); else if (k === 'e') game.toggleArm('gun'); else if (k === 'r') game.toggleArm('buoy');
+    else if (k === 'v') { if (e.shiftKey) game.recall(); else game.toggleArm('helo'); } else if (k === 'b') game.toggleTow();
     else if (k === 'f') { const u = game.lead; if (u) game.session.order({ type: 'ping', unit: u.id }); }
     else if (k === 't') game.cyclePattern();
     else if (k === 'a') game.delegate('attack'); else if (k === 's') game.delegate('sonar'); else if (k === 'd') game.delegate('dodge'); else if (k === 'g') game.delegate('follow');

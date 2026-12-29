@@ -1,4 +1,4 @@
-import { BUOY, DRAFT, FIX_ERROR, PERISCOPE, PING, THERMAL_LAYER, VISUAL_RANGE, KNOT } from '../shared/config.js';
+import { BUOY, DRAFT, FIX_ERROR, HELO, PERISCOPE, PING, THERMAL_LAYER, TOW, VISUAL_RANGE, KNOT } from '../shared/config.js';
 import { bearing, clamp, dist, headingTo, TAU } from '../shared/math.js';
 import { MAST } from '../shared/terrain.js';
 import { enemyOf } from './world.js';
@@ -40,11 +40,11 @@ export function loudness(u) {
   return u.spec.noise * ((u.spec.sub ? 0.1 : 0.4) + 0.9 * f * f) + cavitation + (u.cd.gun > 0 ? 0.3 : 0);
 }
 
-/** @param {number} a @param {number} b */
-const layer = (a, b) => (a < THERMAL_LAYER !== b < THERMAL_LAYER ? 0.38 : 1);
+/** What is left of a sound between two depths. @param {number} a @param {number} b */
+export const layer = (a, b) => (a < THERMAL_LAYER !== b < THERMAL_LAYER ? 0.38 : 1);
 
 /** @param {Unit} u @returns {Contact['domain']} */
-const domainOf = (u) => (u.spec.land ? 'land' : u.spec.sub ? 'sub' : 'surface');
+export const domainOf = (u) => (u.spec.land ? 'land' : u.spec.sub ? 'sub' : 'surface');
 /** Land in the line of sight to something that reaches up to `top`. A fort looks out from the hill it stands on. @param {World} w @param {Unit} u @param {Vec2} o @param {number} top */
 export const hidden = (w, u, o, top) => w.terrain.blocked(u, o, top, u.y + MAST);
 /** First deep water in front of a fort, null when there is none near by. @param {World} w @param {Vec2} u @param {number} h @returns {Vec2 | null} */
@@ -59,7 +59,9 @@ export const muffled = (w, a, b) => w.terrain.muffled(ear(w, a, b), ear(w, b, a)
 
 /** Whether a unit notices an enemy weapon. @param {World} w @param {Unit} u @param {Weapon} o */
 export function notices(w, u, o) {
-  if (o.kind === 'torpedo') return u.spec.sonar > 0 && dist(u, o) < NOTICE.torpedo && !muffled(w, u, o);
+  // A submerged submarine only knows about a helicopter while that pings.
+  if (o.kind === 'helo' && (o.flight?.heard || u.depth > PERISCOPE + 3)) return !!o.flight?.heard;
+  if (o.kind === 'torpedo') return o.state !== 'drop' && u.spec.sonar > 0 && dist(u, o) < NOTICE.torpedo && !muffled(w, u, o);
   return dist(u, o) < (!u.radar ? NOTICE.eyes : u.spec.land ? u.spec.radar : NOTICE.radar) && !hidden(w, u, o, o.y);
 }
 
@@ -104,8 +106,9 @@ function sense(w, side, e) {
       || (u.radar && !e.spec.sub && d < u.spec.radar && !hidden(w, u, e, e.y + MAST))) {
       err = Math.min(err, d < 4500 ? 20 : 40); ratio = 1; sees = true; by ??= { kind: 'ship', name: u.name, from: u };
     }
-    const self = u.v ? 1 - 0.65 * (u.v / (u.spec.knots * KNOT)) ** 1.5 : 1;
-    const range = u.spec.sonar * noise * self * layer(u.depth, e.depth);
+    const rush = u.v ? (u.v / (u.spec.knots * KNOT)) ** 1.5 : 0, tail = u.tow?.out === 1 ? TOW.sonar * (1 - 0.35 * rush) * layer(u.tow.depth, e.depth) : 0;
+    // The tail and the hull hear for the same crew, so the better of the two counts.
+    const range = noise * Math.max(u.spec.sonar * (1 - 0.65 * rush) * layer(u.depth, e.depth), tail);
     if (d < range && !muffled(w, u, e)) {
       ears++; const q = clamp(d / range, 0.15, 1), mine = Math.max(70, d * 0.32 * q);
       if (mine < err) { err = mine; ratio = 0.4; axis = headingTo(u, e); by ??= { kind: 'ship', name: u.name, from: u }; }
@@ -113,15 +116,15 @@ function sense(w, side, e) {
   }
   let k = 0;
   for (const b of w.weapons) {
-    if (b.kind !== 'buoy') continue;
-    if (b.side !== side) continue;
-    k++;
-    const d = dist(b, e), range = BUOY.sonar * noise * layer(60, e.depth) * 1.25;
+    if (b.side !== side || (b.kind !== 'buoy' && b.kind !== 'helo')) continue;
+    const helo = b.kind === 'helo', d = dist(b, e), name = helo ? `${b.from?.name}'s helicopter` : `Buoy ${++k}`;
+    if (helo && shallow && d < VISUAL_RANGE * (e.spec.sub ? 0.6 : 1) && !w.terrain.blocked(b, e, e.y + MAST, b.y)) { err = Math.min(err, 20); ratio = 1; sees = true; by ??= { kind: 'ship', name, from: b }; }
+    const range = helo ? (b.dome ? HELO.sonar * noise * layer(b.dome, e.depth) : 0) : BUOY.sonar * noise * layer(60, e.depth) * 1.25;
     if (d < range && !w.terrain.muffled(b, e)) {
-      ears++; b.hears = Math.max(b.hears ?? 0, 1 - d / range); buoyBearing = headingTo(b, e);
+      ears++; if (!helo) b.hears = Math.max(b.hears ?? 0, 1 - d / range); buoyBearing = headingTo(b, e);
       const mine = Math.max(60, d * 0.36);
       if (mine < err) { err = mine; ratio = 0.45; axis = buoyBearing; }
-      by ??= { kind: 'buoy', name: `Buoy ${k}`, from: b };
+      by ??= { kind: 'buoy', name, from: b };
     }
   }
   // Electronic listening: a radar can be heard far beyond the range it sees. Only vessels carry the gear.
@@ -185,7 +188,7 @@ export function contactView(w, c) {
   return {
     id: c.id, x: c.x, z: c.z, err: c.err, ratio: c.ratio, axis: c.axis, cls: c.cls, domain: c.domain,
     h: moving ? c.h : 0, v: moving ? c.v : 0, depth: near ? c.unit.depth : 0, live: c.live, age: Math.max(0, w.time - c.seen),
-    hp: near ? c.unit.hp / c.unit.spec.hp : null,
+    hp: near ? c.unit.hp / c.unit.spec.hp : null, ...(near && c.unit.helo ? { away: !!c.unit.helo.out || c.unit.helo.lost } : {}),
   };
 }
 

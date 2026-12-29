@@ -312,17 +312,29 @@ export function closeIn() {
 /** Turning search radar. @param {number} w */
 export const scanner = (w) => mergeGeometries([post(0, 0, 0, 0.35, 0.28, 0.7, DARK), block(0.1, 0.7, 0, 0.5, w * 0.16, w, WHITE, { side: w * 0.04 }), block(-0.35, 0.8, 0, 0.5, w * 0.1, w * 0.3, DARK), ...[-0.3, 0, 0.3].map((k) => block(0.37, 0.75, k * w, 0.06, w * 0.13, w * 0.02, DARK))]);
 
-/** Parked helicopter, blades out. @param {number} x @param {number} y @param {number} z */
-export function helicopter(x, y, z) {
-  const body = 0x4f6170, pts = [[0, -4.6], [0.5, -4.5], [0.95, -4], [1.25, -2.8], [1.3, -0.5], [1.2, 1.4], [0.7, 2.8], [0.34, 4]].map(([r, a]) => new THREE.Vector2(r, a)), rotor = 0x20292f;
-  const blade = (/** @type {number} */ a) => block(3.7, 3.62, 0, 6.8, 0.09, 0.5, rotor).rotateY(a), paddle = (/** @type {number} */ a) => block(0, 0, 0, 0.24, 1.3, 0.06, rotor).rotateZ(a).translate(-8.6, 3.3, 0.36);
+/** The four main blades, turning around the origin. */
+export const rotor = () => mergeGeometries([0, 1, 2, 3].flatMap((i) => [block(3.7, 0, 0, 6.8, 0.09, 0.5, 0x20292f).rotateY(0.45 + (i * Math.PI) / 2), block(6.7, 0.01, 0, 0.7, 0.1, 0.52, AMBER).rotateY(0.45 + (i * Math.PI) / 2)]));
+/** Where the main rotor sits on the helicopter. @type {P3} */
+export const HUB = [-0.3, 3.62, 0];
+/** Light torpedo under one side of the helicopter. @param {number} s 1 is starboard */
+export const slung = (s) => mergeGeometries([paint(new THREE.CapsuleGeometry(0.2, 2.5, 4, 12).rotateZ(-Math.PI / 2).translate(-0.7, 0.98, s * 1.5), ARMS, PLAIN, true), tube([0.1, 0.98, s * 1.5], [0.28, 0.98, s * 1.5], 0.215, 0.215, AMBER, 12), tube([-2.1, 0.98, s * 1.5], [-2.4, 0.98, s * 1.5], 0.2, 0.12, SOOT, 10), block(-0.7, 1.12, s * 1.38, 0.9, 0.3, 0.12, DARK)]);
+/** Helicopter without its main blades, wheels on y = 0. */
+export function airframe() {
+  const body = 0x4f6170, pts = [[0, -4.6], [0.5, -4.5], [0.95, -4], [1.25, -2.8], [1.3, -0.5], [1.2, 1.4], [0.7, 2.8], [0.34, 4]].map(([r, a]) => new THREE.Vector2(r, a)), dark = 0x20292f;
+  const paddle = (/** @type {number} */ a) => block(0, 0, 0, 0.24, 1.3, 0.06, dark).rotateZ(a).translate(-8.6, 3.3, 0.36);
   return mergeGeometries([
     paint(new THREE.LatheGeometry(pts, 16).rotateZ(Math.PI / 2).scale(1, 1.06, 1).translate(0, 1.95, 0), body, PLAIN, true), tube([-3.4, 2.1, 0], [-8.4, 2.8, 0], 0.5, 0.2, body, 10), block(-8.5, 2.7, 0, 1.3, 2, 0.2, body, { fore: 0.7 }), block(-7.6, 2.75, 0, 0.8, 0.1, 2.8, body), block(-0.4, 2.9, 0, 3.4, 0.7, 1.3, 0x3f4e5b, { fore: 0.8, aft: 0.6, side: 0.2 }),
     paint(new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.5, 0.95, 1.05).rotateZ(-0.5).translate(3, 1.98, 0), GLASS, SHINE, true), block(0.6, 1.5, 1.24, 1.8, 1.2, 0.08, GLASS), block(0.6, 1.5, -1.32, 1.8, 1.2, 0.08, GLASS), block(-4.6, 2.05, 0, 0.8, 0.5, 1.05, WHITE), post(-0.3, 3.4, 0, 0.3, 0.22, 0.42, SOOT, 10),
-    ...[0.45, 0.45 + Math.PI / 2, 0.45 + Math.PI, 0.45 + 1.5 * Math.PI].map((a) => blade(a).translate(-0.3, 0, 0)), paddle(0.3), paddle(0.3 + Math.PI / 2), paddle(0.3 + Math.PI), paddle(0.3 + 1.5 * Math.PI),
+    paddle(0.3), paddle(0.3 + Math.PI / 2), paddle(0.3 + Math.PI), paddle(0.3 + 1.5 * Math.PI),
     ...[1, -1].flatMap((s) => [tube([0.4, 1, s * 0.9], [0.4, 0.4, s * 1.35], 0.1, 0.1, DARK, 6), tube([0.4, 0.38, s * 1.2], [0.4, 0.38, s * 1.5], 0.38, 0.38, SOOT, 12)]), tube([2.9, 0.3, -0.12], [2.9, 0.3, 0.12], 0.3, 0.3, SOOT, 10), tube([2.9, 1.1, 0], [2.9, 0.3, 0], 0.09, 0.09, DARK, 6),
-  ]).translate(x, y, z);
+  ]);
 }
+/** As it stands on deck, blades out and armed. */
+export const helicopter = () => mergeGeometries([airframe(), rotor().translate(...HUB), slung(1), slung(-1)]);
+/** The sonar on its cable: a white cylinder with an amber band. It hangs from the origin. */
+export const sonde = () => mergeGeometries([post(0, -2.6, 0, 0.62, 0.62, 2.2, ARMS, 16), post(0, -1.7, 0, 0.65, 0.65, 0.3, AMBER, 16), post(0, -0.4, 0, 0.6, 0.12, 0.5, DARK, 16), post(0, -3, 0, 0.4, 0.62, 0.4, SOOT, 16)]);
+/** Parachute of a falling torpedo, which hangs at the origin and points along +x. */
+export const chute = () => mergeGeometries([paint(new THREE.SphereGeometry(2.6, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2.4).scale(1, 0.8, 1).rotateZ(Math.PI / 2).translate(-13.6, 0, 0), WHITE, PLAIN, true), wires([0, 1, 2, 3, 4, 5].map((i) => { const a = (i / 6) * Math.PI * 2; return /** @type {[P3, P3]} */ ([[-9, 0, 0], [-14.3, Math.cos(a) * 2.4, Math.sin(a) * 2.4]]); }), 0.04, PALE)]);
 
 // ---- submarines
 

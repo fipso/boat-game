@@ -123,7 +123,7 @@ function blend(a, b, k) {
     if (!p) return o;
     /** @type {any} */
     const m = { ...o, x: lerp(p.x, o.x, k), z: lerp(p.z, o.z, k), h: p.h + angleDiff(p.h, o.h) * k };
-    for (const f of ['depth', 'y', 'err', 'v']) if (f in o) m[f] = lerp(/** @type {any} */ (p)[f], /** @type {any} */ (o)[f], k);
+    for (const f of ['depth', 'y', 'err', 'v', 'dome']) if (f in o) m[f] = lerp(/** @type {any} */ (p)[f], /** @type {any} */ (o)[f], k);
     return m;
   });
 }

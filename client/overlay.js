@@ -1,4 +1,4 @@
-import { BUOY, DEPTH_STOPS, DISPLAY_SCALE, isFort, THERMAL_LAYER, TORPEDO, UNITS, km } from '../shared/config.js';
+import { BUOY, DEPTH_STOPS, DISPLAY_SCALE, HELO, isFort, LIGHT_TORPEDO, THERMAL_LAYER, TORPEDO, TOW, UNITS, km } from '../shared/config.js';
 import { bearing, clamp, dist, headingTo, lerp, smoothstep, TAU } from '../shared/math.js';
 import { RadarCache } from './radar.js';
 import { outline } from './view/models.js';
@@ -8,6 +8,8 @@ import { outline } from './view/models.js';
 const WHITE = '#ffffff', RED = '#ff7a5c', FRAME = 13;
 /** What the ring around a fort means. @type {Record<FortClass, string>} */
 const COVER = { flak: 'Anti-air guns', samSite: 'Air cover', battery: 'Artillery', torpedoPost: 'Shore torpedoes' };
+/** What an own helicopter is doing. @type {Record<string, string>} */
+export const SORTIE = { rise: 'Taking off', go: 'On its way', dip: 'Searching', haul: 'Raising sonar', strike: 'Attacking', home: 'Coming back', land: 'Landing' };
 const pad3 = (/** @type {number} */ n) => String(n).padStart(3, '0');
 
 /** Hairline graphics on the glass: courses, ranges, contacts, depth lines and the chart frame. */
@@ -21,6 +23,8 @@ export class Overlay {
     this.labels = [];
     /** Screen points of the path just traced, until it is stroked. @type {{ x: number, y: number }[] | null} */
     this.line = null;
+    /** Where vessels with a towed sonar have been, newest first. The cable lies along it. @type {Map<number, Vec2[]>} */
+    this.trails = new Map();
     this.sight = new RadarCache(game.terrain);
     this.hatch = this.makeHatch(WHITE); this.hatchRed = this.makeHatch(RED);
   }
@@ -93,7 +97,7 @@ export class Overlay {
     this.radar(); this.pings(dt);
     for (const f of g.session.forts) this.fort(f, f.cls, WHITE, f.name, f.hp, g.mouse.over && g.fortAt(g.mouse.x, g.mouse.y) === f, f.left === null ? UNITS[f.cls].label : `${UNITS[f.cls].label}, ${f.left} ${UNITS[f.cls].sams ? 'rockets' : 'torpedoes'} left`);
     for (const w of g.session.weapons) this.weapon(w);
-    for (const u of g.units) this.course(u);
+    for (const u of g.units) { this.course(u); if (u.tow) this.cable(u, u.tow.out); }
     if (g.arm) this.aim(); else if (g.moving) this.plan();
     for (const k of g.session.contacts) this.contact(k);
     this.labels = [];
@@ -148,6 +152,17 @@ export class Overlay {
     const on = g.selected.includes(u.id), bow = UNITS[u.cls].length * 0.5; this.trace([{ x: u.x + Math.cos(u.h) * bow, z: u.z + Math.sin(u.h) * bow }, ...path.slice(i + 1).filter((p) => dist(p, u) > bow)]); this.stroke(WHITE, 1.25, on ? 0.85 : 0.3, [6, 6]);
     const a = path[path.length - 2] ?? u, b = path[path.length - 1], px = this.pxLength(u.cls);
     if (on && dist(u, b) > 60) { if (px > 26) { this.hullPath(u.cls, b.x, b.z, headingTo(a, b)); this.stroke(WHITE, 1, 0.6); } else { const s = this.at(b.x, 0, b.z); this.c.beginPath(); this.c.arc(s.x, s.y, 4, 0, TAU); this.stroke(WHITE, 1.25, 0.8); } }
+  }
+  /** The cable of the towed sonar, trailing where the ship came from. The thick end listens. @param {UnitView} u @param {number} out */
+  cable(u, out) {
+    const g = this.game, L = UNITS[u.cls].length, stern = { x: u.x - Math.cos(u.h) * L * 0.48, z: u.z - Math.sin(u.h) * L * 0.48 }; let trail = this.trails.get(u.id);
+    // A ship that was just loaded, or that lay still, has its cable straight astern.
+    if (!trail) this.trails.set(u.id, (trail = Array.from({ length: 30 }, (_, i) => ({ x: stern.x - Math.cos(u.h) * 15 * i, z: stern.z - Math.sin(u.h) * 15 * i }))));
+    if (dist(trail[0], stern) > 15) { trail.unshift(stern); trail.length = 30; } if (out <= 0.02) return;
+    const long = TOW.back * out, deep = Math.min(TOW.depth, Math.max(0, -g.terrain.height(u.x, u.z) - 12)) * out, pts = [{ ...stern, s: 0 }];
+    for (const p of trail) { const a = pts[pts.length - 1], d = dist(a, p); if (d < 1) continue; const k = Math.min(1, (long - a.s) / d); pts.push({ x: a.x + (p.x - a.x) * k, z: a.z + (p.z - a.z) * k, s: a.s + d * k }); if (k < 1) break; }
+    const on = g.selected.includes(u.id), draw = (/** @type {typeof pts} */ part, /** @type {number} */ width, /** @type {number} */ alpha) => { if (part.length < 2) return; const s = part.map((p) => this.at(p.x, -deep * (p.s / long), p.z)); this.c.beginPath(); s.forEach((p, i) => (i ? this.c.lineTo(p.x, p.y) : this.c.moveTo(p.x, p.y))); this.line = s; this.stroke(WHITE, width, alpha); };
+    draw(pts, 1, on ? 0.7 : 0.35); draw(pts.filter((p) => p.s > long * 0.72), 2.6, on ? 0.95 : 0.5);
   }
   /** Strength of the outline around a hull. It would only cross out the ship once that fills the screen. @param {number} px */
   edge(px) { return 1 - 0.92 * smoothstep(520, 1000, px); }
@@ -292,18 +307,19 @@ export class Overlay {
       c.beginPath(); c.arc(s.x, s.y, 3, 0, TAU); c.fillStyle = WHITE; c.fill(); if ((w.fuel ?? 1) < 0.2) this.text('Battery low', s.x + 9, s.y + 4, { size: 11, alpha: 0.7 }); return;
     }
     if (w.kind === 'decoy' || w.kind === 'sam') return;
+    if (w.kind === 'helo') { this.helo(w, s, px); return; }
     if (!w.own) {
       const r = 12 + Math.sin(this.t * 9) * 1.5; for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 6)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 6), s.y + b * r); this.stroke(RED, 1.7, 1); }
       this.dart(s, w.h, RED, w.kind === 'torpedo'); return;
     }
     if (w.kind === 'missile') { if (px < 0.8) this.dart(s, w.h, WHITE, false); return; }
-    const on = g.fish === w.id;
+    const on = g.fish === w.id; if (w.state === 'drop') { if (px < 1.6) this.dart(s, w.h, WHITE, true); return; }
     if (w.state === 'sleep') {
       this.ring(w.x, w.z, TORPEDO.wakeRange * 0.62); this.stroke(WHITE, 1, on ? 0.7 : 0.32, [1.5, 5]); c.beginPath(); c.arc(s.x, s.y, 8 + Math.sin(this.t * 1.8) * 1.2, 0, TAU); this.stroke(WHITE, 1.5, 1); this.dart(s, w.h, WHITE, true);
       this.text('Waiting', s.x + 15, s.y + 4, { alpha: 0.95 }); return;
     }
     if (w.path?.length) { this.trace([w, ...w.path], w.y); this.stroke(WHITE, 1.1, on ? 0.8 : 0.45, [5, 6]); }
-    const r = TORPEDO.seeker, a = w.state === 'home' ? 0.35 : TORPEDO.cone, sweep = Math.sin(this.t * 3) * a * 0.82, arc = Array.from({ length: 13 }, (_, i) => { const q = w.h - a + (i / 12) * a * 2; return { x: w.x + Math.cos(q) * r, z: w.z + Math.sin(q) * r }; });
+    const r = (w.light ? LIGHT_TORPEDO : TORPEDO).seeker, a = w.state === 'home' ? 0.35 : w.cone ?? TORPEDO.cone, sweep = Math.sin(this.t * 3) * a * 0.82, arc = Array.from({ length: 13 }, (_, i) => { const q = w.h - a + (i / 12) * a * 2; return { x: w.x + Math.cos(q) * r, z: w.z + Math.sin(q) * r }; });
     this.trace([w, ...arc, w], w.y); const far = this.at(w.x + Math.cos(w.h) * r, w.y, w.z + Math.sin(w.h) * r), grad = c.createLinearGradient(s.x, s.y, far.x, far.y), tone = w.state === 'home' ? '255,122,92' : '255,255,255';
     grad.addColorStop(0, `rgba(${tone},.34)`); grad.addColorStop(1, `rgba(${tone},.03)`); c.fillStyle = grad; c.fill(); this.stroke(w.state === 'home' ? RED : WHITE, 1, 0.45);
     if (w.state !== 'home') { this.trace([w, { x: w.x + Math.cos(w.h + sweep) * r, z: w.z + Math.sin(w.h + sweep) * r }], w.y); this.stroke(WHITE, 1, 0.55); }
@@ -311,17 +327,44 @@ export class Overlay {
     if (on) { c.beginPath(); c.arc(s.x, s.y, 14, 0, TAU); this.stroke(WHITE, 1.4, 1); }
     this.text(w.state === 'home' ? 'Target locked' : w.state === 'search' ? 'Searching' : 'Running', s.x + 16, s.y + 16, { size: 11, alpha: 0.9, color: w.state === 'home' ? RED : WHITE });
   }
+  /** @param {WeaponView} w @param {{ x: number, y: number }} s @param {number} px pixels per metre */
+  helo(w, s, px) {
+    const c = this.c, g = this.game, color = w.own ? WHITE : RED, dome = w.dome ?? 0, on = w.own && w.ship !== undefined && g.selected.includes(w.ship), hot = w.own && !g.arm && !g.moving && g.mouse.over && g.heloAt(g.mouse.x, g.mouse.y)?.id === w.id;
+    if (w.spot && w.state !== 'home' && w.state !== 'land') {
+      const p = this.at(w.spot.x, 0, w.spot.z); if (dist(w, w.spot) > 60) { c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(p.x, p.y); this.line = [s, p]; this.stroke(WHITE, 1.1, on ? 0.8 : 0.35, [3, 5]); c.beginPath(); c.arc(p.x, p.y, 4, 0, TAU); this.stroke(WHITE, 1.25, on ? 0.9 : 0.45); }
+    }
+    if (dome > 4) { // its sonar hangs from the surface on a line, like a submarine
+      const p = this.at(w.x, 0, w.z), q = this.at(w.x, -dome, w.z); c.beginPath(); c.ellipse(p.x, p.y, 6, 4.6, 0, 0, TAU); this.stroke(color, 1.4, 0.9);
+      if (q.y - p.y > 9) { c.beginPath(); c.moveTo(p.x, p.y + 5); c.lineTo(q.x, q.y); this.stroke(color, 1, 0.6); c.beginPath(); c.arc(q.x, q.y, 2.4, 0, TAU); c.fillStyle = color; c.fill(); }
+    }
+    // Zoomed out it becomes a symbol with a turning rotor, like the vessels do.
+    const small = 1 - smoothstep(0.32, 0.6, px); if (small > 0) {
+      c.save(); c.globalAlpha *= small; c.translate(s.x, s.y); c.shadowColor = 'rgba(3,30,48,.6)'; c.shadowBlur = 4; c.save(); c.rotate(w.h); c.beginPath(); c.ellipse(1.5, 0, 5.5, 3.2, 0, 0, TAU); c.rect(-11, -0.9, 9, 1.8); c.rect(-12, -3, 2, 6); c.fillStyle = color; c.fill(); c.restore();
+      c.rotate(this.t * 5); c.beginPath(); c.moveTo(-10.5, 0); c.lineTo(10.5, 0); c.moveTo(0, -10.5); c.lineTo(0, 10.5); this.stroke(color, 1.2, 0.85); c.restore();
+    }
+    const r = Math.max(15, 11 * px * clamp(g.view.cam.H / 520, 1, 3.2)); if (hot || (on && small > 0.5)) { c.beginPath(); c.arc(s.x, s.y, r + 2, 0, TAU); this.stroke(WHITE, 1.25, hot ? 0.95 : 0.6); }
+    if (!w.own) { for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 6)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 6), s.y + b * r); this.stroke(RED, 1.7, 1); } this.text('Helicopter', s.x + r + 6, s.y + 1, { color, bold: true }); if (dome > 4) this.text('Sonar in the water', s.x + r + 6, s.y + 15, { color, size: 11, alpha: 0.85 }); return; }
+    if (w.state === 'rise' || w.state === 'land') return;
+    this.text(w.state === 'dip' && dome < 20 ? 'Lowering sonar' : SORTIE[w.state] ?? '', s.x + r + 6, s.y + 1, { bold: on || hot }); if (dome > 4) this.text(`−${Math.round(dome)} m`, s.x + r + 6, s.y + 15, { size: 11, alpha: 0.85 }); else if (hot) this.text('Click to send it elsewhere', s.x + r + 6, s.y + 15, { size: 11, alpha: 0.85 });
+  }
   /** @param {{ x: number, y: number }} s @param {number} h @param {string} color @param {boolean} slim */
   dart(s, h, color, slim) { const c = this.c, w = slim ? 1.8 : 3.4; c.save(); c.translate(s.x, s.y); c.rotate(h); c.beginPath(); c.moveTo(7, 0); c.lineTo(-6, -w); c.lineTo(slim ? -6 : -3, 0); c.lineTo(-6, w); c.closePath(); c.fillStyle = color; c.fill(); c.restore(); }
 
   /** Preview of the armed weapon. */
   aim() {
     const c = this.c, g = this.game, arm = g.arm, u = g.shooter(); if (!arm || !u) return;
-    const m = g.mouse, target = g.contactAt(m.x, m.y), p = target ?? g.view.ground(m.x, m.y), s = this.at(p.x, target ? g.footing(target) : 0, p.z), d = dist(u, p), max = g.range(u, arm), far = d > max;
+    const m = g.mouse, target = g.contactAt(m.x, m.y), p = target ?? g.view.ground(m.x, m.y), s = this.at(p.x, target ? g.footing(target) : 0, p.z), d = dist(u, p), max = g.range(u, arm), shallow = arm === 'helo' && g.shallow(p), far = d > max || shallow;
     if (arm !== 'torpedo') { this.ring(u.x, u.z, max); this.stroke(WHITE, 1.1, 0.6); this.trace([u, p]); this.stroke(far ? RED : WHITE, 1.2, 0.8, [3, 5]); }
     if (arm === 'missile') { const x = [[-1, -1], [1, -1], [1, 1], [-1, 1]], r = 15; for (const [a, b] of x) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 7)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 7), s.y + b * r); this.stroke(far ? RED : WHITE, 1.7, 1); } }
     if (arm === 'gun') { this.ring(p.x, p.z, 130); this.stroke(far ? RED : WHITE, 1.2, 0.9, [4, 4]); this.ring(p.x, p.z, 15); this.stroke(far ? RED : WHITE, 1.4, 1); }
     if (arm === 'buoy') { this.ring(p.x, p.z, BUOY.sonar * 0.5); this.stroke(WHITE, 1, 0.55, [2, 5]); c.beginPath(); c.arc(s.x, s.y, 4, 0, TAU); this.stroke(far ? RED : WHITE, 1.5, 1); }
+    if (arm === 'helo') {
+      if (!shallow) { this.ring(p.x, p.z, HELO.search); this.stroke(far ? RED : WHITE, 1, 0.6, [2, 5]); } c.beginPath(); c.arc(s.x, s.y, 5, 0, TAU); this.stroke(far ? RED : WHITE, 1.6, 1);
+      const risky = !far && g.exposed(p), note = d > max ? 'Out of range' : shallow ? 'Too shallow for its sonar' : risky ? 'Enemy rockets reach this far' : target?.domain === 'sub' ? 'Hunt this submarine' : 'Search here';
+      // Sand and shallows are too pale to read on.
+      if (shallow) { c.font = '400 11px B612, sans-serif'; c.fillStyle = 'rgba(6,42,66,.7)'; c.fillRect(s.x + 15, s.y - 22, c.measureText(note).width + 14, 37); }
+      this.text(`${km(d)} km`, s.x + 22, s.y - 8, { bold: true, color: far ? RED : WHITE }); this.text(note, s.x + 22, s.y + 8, { size: 11, alpha: 0.9, color: far || risky ? RED : WHITE }); return;
+    }
     if (arm === 'torpedo') {
       const t = g.torpedoPlan(); if (!t) return; const long = t.length > TORPEDO.range;
       this.trace([t.unit, ...t.path]); this.stroke(long ? RED : WHITE, 1.7, 1); const e = this.at(t.end.x, 0, t.end.z);
@@ -350,7 +393,7 @@ export class Overlay {
       this.dart(p, a, color, false); const right = Math.cos(a) > 0; this.text(label, p.x + (right ? -12 : 12), p.y + 4, { align: right ? 'right' : 'left', size: 11, color });
     };
     for (const u of g.units) mark(u.x, u.z, u.name, WHITE);
-    for (const o of g.session.weapons) if (!o.own && (o.kind === 'torpedo' || o.kind === 'missile')) mark(o.x, o.z, o.kind === 'torpedo' ? 'Torpedo' : 'Missile', RED);
+    for (const o of g.session.weapons) if (o.kind === 'helo') mark(o.x, o.z, 'Helicopter', o.own ? WHITE : RED); else if (!o.own && (o.kind === 'torpedo' || o.kind === 'missile')) mark(o.x, o.z, o.kind === 'torpedo' ? 'Torpedo' : 'Missile', RED);
   }
 }
 

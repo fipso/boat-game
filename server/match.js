@@ -1,5 +1,6 @@
-import { SNAPSHOT_EVERY, TICK } from '../shared/config.js';
+import { HELO, SNAPSHOT_EVERY, TICK } from '../shared/config.js';
 import { clamp, dist } from '../shared/math.js';
+import { loaded } from './helo.js';
 import { contactView, loudness, notices } from './sensors.js';
 import { World } from './world.js';
 /** @import { ClientMessage, FortClass, FortView, ServerMessage, ShipClass, Side, Snapshot, UnitView, WeaponView } from '../shared/types.js' */
@@ -119,8 +120,10 @@ function unitView(u) {
     leader: u.leader, dodging: u.dodge !== null,
     crew: {
       attack: { level: u.crew.attack, on: u.duty.attack }, sonar: { level: u.crew.sonar, on: u.duty.sonar },
-      dodge: { level: u.crew.dodge, on: u.duty.dodge }, follow: { level: u.crew.follow, on: u.leader !== null },
+      dodge: { level: u.crew.dodge, on: u.duty.dodge }, follow: { level: u.crew.follow, on: u.leader !== null }, helo: { level: u.crew.helo, on: u.duty.helo },
     },
+    helo: u.helo && { state: u.helo.lost ? 'lost' : u.helo.out ? 'out' : u.helo.wait > 0 ? 'deck' : 'ready', wait: u.helo.wait, stock: u.helo.stock, loaded: loaded(u.helo), fuel: u.helo.lost ? 0 : u.helo.out ? u.helo.out.left / u.helo.out.full : 1 - u.helo.wait / HELO.deck, id: u.helo.out?.id ?? null },
+    tow: u.tow && { on: u.tow.on, out: u.tow.out },
   };
 }
 
@@ -132,10 +135,13 @@ function fortView(u) {
 /** @param {Weapon} o @param {boolean} own @returns {WeaponView} */
 function weaponView(o, own) {
   /** @type {WeaponView} */
-  const v = { id: o.id, kind: o.kind, own, x: o.x, z: o.z, h: o.h, y: o.y, state: own || o.kind !== 'torpedo' ? o.state : 'run' };
+  const v = { id: o.id, kind: o.kind, own, x: o.x, z: o.z, h: o.h, y: o.y, state: own || (o.kind !== 'torpedo' && o.kind !== 'helo') ? o.state : 'run' };
+  if (o.light) v.light = true;
+  if (o.flight) { v.dome = o.dome; v.fish = o.flight.fish; v.v = Math.hypot(o.flight.vx, o.flight.vz); if (own) { v.spot = o.flight.post; v.ship = o.from?.id; } }
   if (own) {
     v.fuel = o.left / o.full;
-    if (o.kind === 'torpedo') { v.mode = o.mode; v.path = (o.path ?? []).filter((_, i, a) => i % 3 === 0 || i === a.length - 1).slice(0, 60); }
+    if (o.cone) v.cone = o.cone;
+    if (o.kind === 'torpedo') { v.mode = o.mode; v.path = (o.path ?? []).filter((_, i, a) => i % 3 === 0 || i === a.length - 1).slice(0, o.light ? 30 : 60); }
     if (o.kind === 'buoy') v.hears = o.hears;
   }
   return v;

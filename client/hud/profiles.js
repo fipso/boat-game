@@ -9,6 +9,13 @@ export const PROFILES = {
   dieselSub: 'M10 21H17L19 13H24L27 18C36 15 46 14 56 14H84L87 6H90V2H91V6H100L102 14H120C134 14 142 17 142 22C142 28 134 31 120 31H56C46 31 34 29 25 26L22 32H18L16 25H10Z',
 };
 
+/** The helicopter from the side with its two torpedoes, filled as far as its fuel goes. @param {string} id unique per page */
+export function helicopter(id) {
+  const body = 'M9 4H15L25 17L55 14L60 10H64L66 8H78L80 10H85L89 14H94C99 16 104 21 108 25C109 28 106 30 101 30.500H62L52 27L25 22.500L16 21.500L13 14Z';
+  return `<svg class="craft art" width="130" height="40" viewBox="0 0 130 40" aria-hidden="true"><defs><clipPath id="${id}"><rect x="0" y="0" width="108" height="40" data-fuel></rect></clipPath></defs>
+    <path class="tank" d="${body}"/><path d="${body}" clip-path="url(#${id})"/><path d="M21 3.500H123V5H75.500V8H68.500V5H21Z"/>${[42, 72].map((x) => `<path class="slung" transform="translate(${x} 33)" d="M0 .5l3 1.500h17q5 0 5 1.500t-5 1.500h-17l-3 1.500z"/>`).join('')}</svg>`;
+}
+
 /** @param {ShipClass} cls @param {string} id unique per page */
 export function profile(cls, id) {
   return `<svg class="profile" viewBox="0 0 160 36" aria-hidden="true"><defs><clipPath id="${id}"><rect x="0" y="0" width="160" height="36" data-hp></rect></clipPath></defs>

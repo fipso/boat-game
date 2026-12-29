@@ -8,8 +8,10 @@ import { angleDiff, clamp, lerp, smoothstep } from '../../shared/math.js';
 import { Forts } from './forts.js';
 import { FIRE, FOAM, Fx, GLOW, RING, SHADE, SMOKE } from './fx.js';
 import { HASH, SUN } from './glsl.js';
+import { Helos } from './helos.js';
 import { createIslands } from './islands.js';
 import { buoyGeometry, missileGeometry, torpedoGeometry } from './models.js';
+import { chute } from './parts.js';
 import { hullMaterial } from './plating.js';
 import { model } from './ships.js';
 import { Wake } from './wakes.js';
@@ -86,9 +88,10 @@ export class World3D {
 
     /** @type {Map<string, Vessel>} */
     this.vessels = new Map();
-    /** @type {Map<number, { mesh: THREE.Mesh, wake: Wake | null, last: Vec2 & { y: number }, off: Vec2, used: boolean, kind: string }>} */
+    /** @type {Map<number, { mesh: THREE.Mesh, wake: Wake | null, last: Vec2 & { y: number }, off: Vec2, used: boolean, wet: boolean }>} */
     this.ordnance = new Map();
-    this.geo = { torpedo: torpedoGeometry(), missile: missileGeometry(), buoy: buoyGeometry() };
+    this.geo = { torpedo: torpedoGeometry(), missile: missileGeometry(), buoy: buoyGeometry(), chute: chute() };
+    this.helos = new Helos(this.hullMaterial, this.underMaterial, this.under, this.fx); this.scene.add(this.helos.group);
     /** @type {{ x: number, y: number, z: number, tx: number, ty: number, tz: number, t: number, T: number, arc: number, len: number, wide: number, color: THREE.Color }[]} */
     this.streaks = [];
     this.streakMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), 400);
@@ -194,8 +197,11 @@ export class World3D {
     const p = [this.ground(0, 0), this.ground(this.width, 0), this.ground(0, this.height), this.ground(this.width, this.height)], xs = p.map((o) => o.x), zs = p.map((o) => o.z);
     return { x0: Math.min(...xs) - m, x1: Math.max(...xs) + m, z0: Math.min(...zs) - m, z1: Math.max(...zs) + m };
   }
-  /** World to screen pixels. @param {number} x @param {number} y @param {number} z */
-  project(x, y, z) { this.v.set(x, y, z).project(this.camera); return { x: (this.v.x * 0.5 + 0.5) * this.width, y: (-this.v.y * 0.5 + 0.5) * this.height }; }
+  /** World to screen pixels. A point behind the camera lands far off the screen on the side where it is, not mirrored. @param {number} x @param {number} y @param {number} z */
+  project(x, y, z) {
+    this.v.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse); this.v.z = Math.min(this.v.z, -1); this.v.applyMatrix4(this.camera.projectionMatrix);
+    return { x: (this.v.x * 0.5 + 0.5) * this.width, y: (-this.v.y * 0.5 + 0.5) * this.height };
+  }
   /** Screen pixels to sea level. @param {number} sx @param {number} sy @returns {Vec2} */
   ground(sx, sy) {
     this.v.set((sx / this.width) * 2 - 1, 1 - (sy / this.height) * 2, 0.5).unproject(this.camera).sub(this.camera.position);
@@ -236,6 +242,7 @@ export class World3D {
     v.root.visible = depth < 14; if (v.under) v.under.visible = depth > 0.5;
     if (v.small) v.small.visible = this.cam.H < SMALL * this.height * this.dpr;
     for (const m of v.mounts) {
+      if (m.on.kind === 'helo') continue;
       if (m.on.kind === 'radar') { m.mesh.rotation.y = -t * 1.3; continue; }
       const fast = m.on.kind === 'turret' ? 6 : 1.6; m.busy -= dt;
       m.aim += clamp(angleDiff(m.aim, m.busy > 0 ? m.aimTo - h : m.on.rest), -fast * dt, fast * dt); m.mesh.rotation.y = -m.aim;
@@ -257,8 +264,9 @@ export class World3D {
   sync(units, forts, contacts, weapons, time, dt) {
     this.fx.update(time, this.cam.H * 0.0032);
     for (const v of this.vessels.values()) v.used = v.sinking > 0;
-    for (const u of units) this.pose(this.vessel(`u${u.id}`, u.cls), u.x, u.z, u.h, u.v, u.depth, u.hp, dt);
-    for (const c of contacts) if (c.cls && !isFort(c.cls) && c.err <= FIX_ERROR + 15) this.pose(this.vessel(c.id, c.cls), c.x, c.z, c.h, c.v, c.depth, c.hp, dt);
+    const park = (/** @type {Vessel} */ v, /** @type {boolean} */ on) => { for (const m of v.mounts) if (m.on.kind === 'helo') m.mesh.visible = on; return v; };
+    for (const u of units) this.pose(park(this.vessel(`u${u.id}`, u.cls), u.helo?.state === 'ready' || u.helo?.state === 'deck'), u.x, u.z, u.h, u.v, u.depth, u.hp, dt);
+    for (const c of contacts) if (c.cls && !isFort(c.cls) && c.err <= FIX_ERROR + 15) this.pose(park(this.vessel(c.id, c.cls), !c.away), c.x, c.z, c.h, c.v, c.depth, c.hp, dt);
     for (const [key, v] of this.vessels) {
       if (v.sinking > 0) {
         v.sinking += dt; const s = v.sinking, o = v.root; o.position.y = -(s ** 1.7) * 0.32; o.rotation.z = Math.min(0.32, s * 0.02); o.rotation.x = v.roll + s * 0.024;
@@ -268,7 +276,7 @@ export class World3D {
         if (s > 24) this.removeVessel(key);
       } else if (!v.used) this.removeVessel(key);
     }
-    this.forts.sync(forts, contacts, dt); this.syncOrdnance(weapons, dt); this.syncStreaks(dt);
+    this.forts.sync(forts, contacts, dt); this.syncOrdnance(weapons, dt); this.helos.sync(weapons, dt, this.cam.H); this.syncStreaks(dt);
   }
 
   /** The vessel an event came from. Contacts have ids of their own, so those go by place. @param {number} x @param {number} z @param {number} [unit] @returns {Vessel | undefined} */
@@ -298,19 +306,24 @@ export class World3D {
   /** @param {WeaponView[]} weapons @param {number} dt */
   syncOrdnance(weapons, dt) {
     for (const o of this.ordnance.values()) o.used = false;
+    const drop = (/** @type {number} */ id) => { const o = this.ordnance.get(id); if (!o) return; o.mesh.removeFromParent(); if (o.wake) { this.scene.remove(o.wake.mesh); o.wake.dispose(); } this.ordnance.delete(id); };
     for (const w of weapons) {
+      if (w.kind === 'helo') continue;
       if (w.kind === 'decoy') { if (Math.random() < dt * 9) this.fx.mark(FOAM, w.x + (Math.random() - 0.5) * 16, w.z + (Math.random() - 0.5) * 16, 3, 2, 9, 0.7); continue; }
+      // A torpedo from a helicopter falls through the air first, and is then drawn like any other.
+      const wet = w.kind === 'torpedo' && w.y <= 0, falls = w.kind === 'torpedo' && !wet; if (this.ordnance.get(w.id)?.wet === !wet) drop(w.id);
       let o = this.ordnance.get(w.id);
       if (!o) {
-        const wet = w.kind === 'torpedo', mesh = new THREE.Mesh(wet ? this.geo.torpedo : w.kind === 'buoy' ? this.geo.buoy : this.geo.missile, wet ? this.underMaterial : this.hullMaterial);
+        const mesh = new THREE.Mesh(wet || falls ? this.geo.torpedo : w.kind === 'buoy' ? this.geo.buoy : this.geo.missile, wet ? this.underMaterial : this.hullMaterial);
         mesh.castShadow = !wet; mesh.rotation.order = 'YXZ'; const wake = wet ? new Wake('torpedo') : null; if (wake) this.scene.add(wake.mesh);
-        (wet ? this.under : this.scene).add(mesh); 
+        if (falls) mesh.add(new THREE.Mesh(this.geo.chute, this.hullMaterial));
+        (wet ? this.under : this.scene).add(mesh);
         // A missile rises from its own cell and slides onto the course the rules gave it.
         const from = w.kind === 'missile' || w.kind === 'sam' ? this.port(this.vesselAt(w.x, w.z), w.kind, w) : w, off = { x: from.x - w.x, z: from.z - w.z };
-        o = { mesh, wake, last: { x: w.x + off.x, y: w.y, z: w.z + off.z }, off, used: true, kind: w.kind }; this.ordnance.set(w.id, o);
+        o = { mesh, wake, last: { x: w.x + off.x, y: w.y, z: w.z + off.z }, off, used: true, wet }; this.ordnance.set(w.id, o);
       }
       o.used = true; const m = o.mesh, size = clamp(this.cam.H / 700, 1, 3); o.off.x *= Math.exp(-dt * 1.6); o.off.z *= Math.exp(-dt * 1.6); const wx = w.x + o.off.x, wz = w.z + o.off.z;
-      m.position.set(wx, w.kind === 'buoy' ? Math.sin(this.fx.time * 1.6 + w.x) * 0.5 : w.y, wz); m.rotation.y = -w.h; m.scale.setScalar(w.kind === 'sam' ? size * 0.75 : size);
+      m.position.set(wx, w.kind === 'buoy' ? Math.sin(this.fx.time * 1.6 + w.x) * 0.5 : w.y, wz); m.rotation.y = -w.h; m.scale.setScalar(w.kind === 'sam' ? size * 0.75 : w.light ? size * 0.48 : size); if (falls) m.rotation.z = -0.55;
       if (w.kind === 'buoy') m.visible = w.state !== 'air';
       if (o.wake) o.wake.update(w.x, w.z, w.h, w.state === 'sleep' ? 0 : 74, this.fx.time, w.state === 'sleep' ? 0 : clamp(1.15 - -w.y / 260, 0.2, 1));
       if (w.kind === 'missile' || w.kind === 'sam') {
@@ -325,7 +338,7 @@ export class World3D {
         if (n) o.last = { x: wx, y: w.y, z: wz };
       }
     }
-    for (const [id, o] of this.ordnance) if (!o.used) { o.mesh.removeFromParent(); if (o.wake) { this.scene.remove(o.wake.mesh); o.wake.dispose(); } this.ordnance.delete(id); }
+    for (const [id, o] of this.ordnance) if (!o.used) drop(id);
   }
 
   /** @param {number} dt */

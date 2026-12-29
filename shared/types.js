@@ -15,7 +15,7 @@
  * @typedef {'direct' | 'search' | 'wait'} TorpedoMode
  * @typedef {'snake' | 'circle' | 'spiral'} SearchPattern
  * @typedef {'hold' | 'defend'} Posture     Whether air defence and decoys work on their own.
- * @typedef {'attack' | 'sonar' | 'dodge' | 'follow'} Station  A job the crew can take over.
+ * @typedef {'attack' | 'sonar' | 'dodge' | 'follow' | 'helo'} Station  A job the crew can take over.
  *
  * @typedef {object} UnitSpec
  * @property {string} label
@@ -41,6 +41,9 @@
  * @property {number} gun         Gun range, 0 when it has none.
  * @property {number} buoys
  * @property {Record<Station, number>} crew  Level of each crew station, 0 when it is not fitted.
+ * @property {number[]} [pad]     Where its helicopter stands: metres ahead, metres to the right, height of the deck.
+ * @property {number} [lightTorpedoes]  Torpedoes on board for the helicopter.
+ * @property {boolean} [tow]      Carries a sonar it can tow.
  * @property {boolean} [land]     Stands on an island and never moves.
  * @property {number} [reach]     Forts: how far their weapon strikes.
  * @property {ShellSpec} [shell]  Gun that is not the usual ship's gun.
@@ -80,7 +83,17 @@
  * @property {Record<Station, { level: number, on: boolean }>} crew
  * @property {number | null} leader  Vessel it follows.
  * @property {boolean} dodging    The crew is steering clear of a torpedo.
+ * @property {HeloView | null} helo  Its helicopter, null when it has none.
+ * @property {{ on: boolean, out: number } | null} tow  Towed sonar: what was ordered, and how much of the cable is out, 0..1.
  * @property {Vec2[]} [path]      Remaining course, sent only when it changes.
+ *
+ * @typedef {object} HeloView
+ * @property {'ready' | 'deck' | 'out' | 'lost'} state
+ * @property {number} wait        Seconds until it can take off.
+ * @property {number} stock       Light torpedoes left, those under the helicopter included.
+ * @property {number} loaded      Torpedoes under the helicopter.
+ * @property {number} fuel        0..1
+ * @property {number | null} id   The weapon it is on the map while it is out.
  *
  * @typedef {object} FortView     What a player sees of their own fort. It takes no orders.
  * @property {number} id
@@ -107,10 +120,11 @@
  * @property {boolean} live       A sensor holds it right now.
  * @property {number} age         Seconds since a sensor last held it.
  * @property {number | null} hp   0..1 when it can be seen.
+ * @property {boolean} [away]     Its helicopter is not on deck, known only for a ship in sight.
  *
  * @typedef {object} WeaponView
  * @property {number} id
- * @property {'torpedo' | 'missile' | 'sam' | 'decoy' | 'buoy'} kind
+ * @property {'torpedo' | 'missile' | 'sam' | 'decoy' | 'buoy' | 'helo'} kind
  * @property {boolean} own
  * @property {number} x
  * @property {number} z
@@ -121,6 +135,13 @@
  * @property {number} [fuel]      0..1 of battery or range left.
  * @property {Vec2[]} [path]      Route still ahead, own torpedoes only.
  * @property {number} [hears]     Buoy: 0..1 signal strength.
+ * @property {boolean} [light]    Dropped by a helicopter.
+ * @property {number} [cone]      How far to each side an own torpedo looks, when it is not the usual.
+ * @property {number} [dome]      Helicopter: how deep its sonar hangs, 0 when it is stowed.
+ * @property {number} [fish]      Helicopter: torpedoes still under it.
+ * @property {number} [v]         Helicopter: speed.
+ * @property {number} [ship]      Helicopter: the vessel it belongs to.
+ * @property {Vec2} [spot]        Helicopter: where it flies next.
  *
  * @typedef {{ type: string, [key: string]: any }} GameEvent
  *
@@ -167,6 +188,9 @@
  *   { type: 'gun', unit: number, x: number, z: number, contact?: string | null } |
  *   { type: 'ceasefire', unit: number } |
  *   { type: 'buoy', unit: number, x: number, z: number } |
+ *   { type: 'helo', unit: number, x: number, z: number } |
+ *   { type: 'recall', unit: number } |
+ *   { type: 'tow', unit: number, on: boolean } |
  *   { type: 'ping', unit: number } |
  *   { type: 'radar', unit: number, on: boolean } |
  *   { type: 'posture', unit: number, posture: Posture } |
