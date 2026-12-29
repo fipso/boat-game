@@ -386,7 +386,7 @@ export class World3D {
       for (let i = 0; i < 6; i++) { const s = () => (Math.random() - 0.5) * 16; this.streaks.push({ x: m.x, y: m.y, z: m.z, tx: e.tx + s(), ty: e.ty + s() * 0.4, tz: e.tz + s(), t: -i * 0.042, T, arc: 0, len: 15, wide: 0.7, color: new THREE.Color(2.4, 1.7, 0.75) }); }
       fx.puff(FIRE, m.x, m.y, m.z, [0, 0, 0], 0.12, 1.2, 2.6);
     } else if (e.type === 'decoy') { for (let i = 0; i < 14; i++) fx.mark(FOAM, e.x + (Math.random() - 0.5) * 70, e.z + (Math.random() - 0.5) * 70, 6, 2, 11, 0.9, Math.random()); }
-    else if (e.type === 'ping') { for (let i = 0; i < 3; i++) fx.mark(RING, e.x, e.z, 2.6, 10, 520, 0.5, i * 0.28); }
+    else if (e.type === 'ping') { if (!e.ears) for (let i = 0; i < 3; i++) fx.mark(RING, e.x, e.z, 2.6, 10, 520, 0.5, i * 0.28); }
     else if (e.type === 'sunk' && isFort(e.cls)) this.thump(e.x, e.z, 3);
     else if (e.type === 'sunk') {
       let best = null, bd = 220;

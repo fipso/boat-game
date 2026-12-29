@@ -47,7 +47,7 @@ export class Helos {
     for (const c of this.crafts.values()) c.used = false;
     const size = clamp(H / 520, 1, 3.2), t = this.fx.time;
     for (const w of weapons) {
-      if (w.kind !== 'helo') continue;
+      if (w.kind !== 'helo' || w.err) continue;
       let c = this.crafts.get(w.id); if (!c) { c = this.make(); c.h = w.h; c.v = w.v ?? 0; this.crafts.set(w.id, c); }
       c.used = true; const v = w.v ?? 0, hang = w.dome ?? 0;
       if (dt > 0) {

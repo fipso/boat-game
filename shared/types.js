@@ -137,6 +137,9 @@
  * @property {number} [hears]     Buoy: 0..1 signal strength.
  * @property {boolean} [light]    Dropped by a helicopter.
  * @property {number} [cone]      How far to each side an own torpedo looks, when it is not the usual.
+ * @property {number} [err]       Enemy helicopter that was only heard: it is somewhere in an ellipse of `err` metres, as for a contact.
+ * @property {number} [ratio]
+ * @property {number} [axis]
  * @property {number} [dome]      Helicopter: how deep its sonar hangs, 0 when it is stowed.
  * @property {number} [fish]      Helicopter: torpedoes still under it.
  * @property {number} [v]         Helicopter: speed.

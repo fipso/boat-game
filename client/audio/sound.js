@@ -267,7 +267,7 @@ export class Sound {
       const spec = UNITS[v.cls], p = this.place(v.x, v.z), load = clamp(v.v / (spec.knots * KNOT), 0, 1), dry = 1 - smoothstep(3, 14, v.depth), heft = (150 / spec.length) ** 0.35;
       add(engine, p.gain * (0.12 + 0.5 * load) * (spec.sub ? 0.25 + 0.35 * u : dry), p.pan, (0.72 + 0.7 * load) * heft); add(wash, p.gain * load ** 1.4 * 0.75 * dry, p.pan, 0.85 + 0.35 * load);
     }
-    for (const w of s.weapons) { if (w.kind === 'missile' || w.kind === 'sam') { const p = this.place(w.x, w.z); add(rocket, p.gain * 0.6, p.pan, w.kind === 'sam' ? 1.25 : 1); } else if (w.kind === 'torpedo' && w.state !== 'sleep') { const p = this.place(w.x, w.z); add(screw, p.gain * (0.16 + 0.3 * u), p.pan, 1); } else if (w.kind === 'helo') { const p = this.place(w.x, w.z); add(rotor, p.gain * 0.55, p.pan, 1 + 0.0006 * (w.v ?? 0)); } }
+    for (const w of s.weapons) { if (w.kind === 'missile' || w.kind === 'sam') { const p = this.place(w.x, w.z); add(rocket, p.gain * 0.6, p.pan, w.kind === 'sam' ? 1.25 : 1); } else if (w.kind === 'torpedo' && w.state !== 'sleep') { const p = this.place(w.x, w.z); add(screw, p.gain * (0.16 + 0.3 * u), p.pan, 1); } else if (w.kind === 'helo' && !w.err) { const p = this.place(w.x, w.z); add(rotor, p.gain * 0.55, p.pan, 1 + 0.0006 * (w.v ?? 0)); } }
     for (const [bed, t, max] of /** @type {const} */ ([[r.beds.engine, engine, 0.5], [r.beds.wash, wash, 0.5], [r.beds.rocket, rocket, 0.6], [r.beds.screw, screw, 0.35], [r.beds.rotor, rotor, 0.45]])) bed.set(Math.min(max, t.level), t.level ? t.pan / t.level : 0, t.level ? t.rate / t.level : 1, 0.15);
   }
 }

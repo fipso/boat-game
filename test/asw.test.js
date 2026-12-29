@@ -62,6 +62,8 @@ test('its ping gives away the helicopter and not the frigate', () => {
   assert.ok(run(w, 100, () => w.outbox.red.some((e) => e.type === 'ping' && e.air)), 'the submarine heard nothing'); run(w, 1);
   assert.ok(said(w, 'red', 'helicopter sonar')); assert.equal(w.contacts.red.size, 0, 'the frigate was given away');
   const v = m.snapshot(red, []).weapons.find((o) => o.kind === 'helo'); assert.ok(v, 'not on the map of the submarine'); assert.equal(v.ship, undefined); assert.equal(v.spot, undefined); assert.equal(v.state, 'run');
+  const o = air(w), e = w.units[1]; assert.ok(o && v.err && v.err > 60, 'one listener knew too much'); assert.ok(dist(v, o) > 20 && dist(v, o) <= v.err, `the guess is ${dist(v, o).toFixed(0)} m off, ±${v.err.toFixed(0)}`);
+  for (const p of /** @type {any[]} */ (w.outbox.red.filter((k) => k.type === 'ping'))) assert.ok(p.ears.length && dist(p, o) > 20 && dist(p.ears[0], e) < 40, 'the ping effect shows the true place');
 });
 
 test('ships with rockets shoot it down, submarines cannot', () => {

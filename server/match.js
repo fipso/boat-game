@@ -97,7 +97,11 @@ export class Match {
       }),
       forts: w.forts(p.side).map(fortView),
       contacts: [...w.contacts[p.side].values()].map((c) => contactView(w, c)),
-      weapons: w.weapons.filter((o) => o.side === p.side || this.senses(p.side, o)).map((o) => weaponView(o, o.side === p.side)),
+      weapons: w.weapons.flatMap((o) => {
+        if (o.side === p.side || this.senses(p.side, o)) return weaponView(o, o.side === p.side);
+        // Not in sight, but its ping was heard: the place that side believes in and nothing else.
+        return o.flight?.heard ? { id: o.id, kind: o.kind, own: false, h: 0, y: 0, state: 'run', ...o.flight.heard } : [];
+      }),
       objectives: this.mission.goals[p.side].map((g) => {
         const s = g.check(w); return { text: g.text, state: s === 'open' && g.optional && result === 'win' ? 'done' : s };
       }),

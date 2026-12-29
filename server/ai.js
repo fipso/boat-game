@@ -90,12 +90,12 @@ function think(w, u, b) {
 /** Helicopter on deck, fuelled and armed. @param {Unit} u */
 const idle = (u) => !!u.helo && !u.helo.out && !u.helo.lost && u.helo.wait <= 0 && u.helo.stock > 0;
 
-/** A helicopter that pings close by has found the submarine or soon will. It crosses the thermal layer and leaves. @param {World} w @param {Unit} u @param {Brain} b */
+/** A helicopter that pings close by has found the submarine or soon will. Where the water is deep enough its sonar hangs under the thermal layer, so the submarine crosses that and leaves. @param {World} w @param {Unit} u @param {Brain} b */
 function slipAway(w, u, b) {
   if (w.time < b.hide) return true;
-  const o = w.weapons.find((k) => k.kind === 'helo' && k.side !== u.side && k.flight?.heard && dist(k, u) < HELO.ping * 1.2); if (!o) return false;
+  const o = w.weapons.find((k) => k.kind === 'helo' && k.side !== u.side && k.flight?.heard && dist(k.flight.heard, u) < HELO.ping * 1.2)?.flight?.heard; if (!o) return false;
   const h = headingTo(o, u) + (w.rand() - 0.5) * 1.2;
-  u.depthOrder = (o.dome ?? 0) > THERMAL_LAYER ? 90 : 190; u.level = dist(o, u) < 900 ? 3 : 2; b.hide = w.time + 22;
+  u.depthOrder = -w.terrain.height(o.x, o.z) - 12 > THERMAL_LAYER ? 90 : 190; u.level = dist(o, u) < 900 ? 3 : 2; b.hide = w.time + 22;
   w.sailTo(u, w.inside({ x: u.x + Math.cos(h) * 1800, z: u.z + Math.sin(h) * 1800 })); return true;
 }
 

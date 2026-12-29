@@ -43,7 +43,7 @@ async function boot() {
     const real = Math.max(0, (now - last) / 1000), dt = Math.min(0.1, real), before = session.time; last = now;
     for (const e of session.advance(dt)) {
       view.handle(e); hud.handle(e); sound.handle(e);
-      if (e.type === 'ping') game.pings.push({ x: e.x, z: e.z, r: e.r, t: 0 });
+      if (e.type === 'ping') game.pings.push({ x: e.x, z: e.z, r: e.r, ears: e.ears, t: 0 });
       if (e.type === 'boom' && e.unit !== undefined && game.units.some((u) => u.id === e.unit)) view.alarm = 1;
     }
     game.prune(); glide(dt);

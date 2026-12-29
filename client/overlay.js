@@ -141,8 +141,15 @@ export class Overlay {
     c.restore();
   }
 
-  /** @param {number} dt */
-  pings(dt) { for (const p of this.game.pings) { p.t += dt; const k = p.t / 2.6; this.ring(p.x, p.z, p.r * (1 - (1 - k) ** 2)); this.stroke(WHITE, 1.5, (1 - k) * 0.9); } this.game.pings = this.game.pings.filter((p) => p.t < 2.6); }
+  /** Own pings and those of ships in sight spread as a ring. Any other is a bearing from everyone who heard it. @param {number} dt */
+  pings(dt) {
+    this.game.pings = this.game.pings.filter((p) => {
+      p.t += dt; const k = p.t / (p.ears ? 6 : 2.6); if (k >= 1) return false;
+      if (p.ears) for (const o of p.ears) { this.trace([o, p]); this.stroke(WHITE, 1.3, (1 - k) * 0.9, [2, 6]); }
+      else { this.ring(p.x, p.z, p.r * (1 - (1 - k) ** 2)); this.stroke(WHITE, 1.5, (1 - k) * 0.9); }
+      return true;
+    });
+  }
 
   /** @param {UnitView} u */
   course(u) {
@@ -327,9 +334,19 @@ export class Overlay {
     if (on) { c.beginPath(); c.arc(s.x, s.y, 14, 0, TAU); this.stroke(WHITE, 1.4, 1); }
     this.text(w.state === 'home' ? 'Target locked' : w.state === 'search' ? 'Searching' : 'Running', s.x + 16, s.y + 16, { size: 11, alpha: 0.9, color: w.state === 'home' ? RED : WHITE });
   }
+  /** Symbol of a helicopter. @param {{ x: number, y: number }} s @param {number} h @param {string} color */
+  rotor(s, h, color) {
+    const c = this.c; c.save(); c.translate(s.x, s.y); c.shadowColor = 'rgba(3,30,48,.6)'; c.shadowBlur = 4; c.save(); c.rotate(h); c.beginPath(); c.ellipse(1.5, 0, 5.5, 3.2, 0, 0, TAU); c.rect(-11, -0.9, 9, 1.8); c.rect(-12, -3, 2, 6); c.fillStyle = color; c.fill(); c.restore();
+    c.rotate(this.t * 5); c.beginPath(); c.moveTo(-10.5, 0); c.lineTo(10.5, 0); c.moveTo(0, -10.5); c.lineTo(0, 10.5); this.stroke(color, 1.2, 0.85); c.restore();
+  }
   /** @param {WeaponView} w @param {{ x: number, y: number }} s @param {number} px pixels per metre */
   helo(w, s, px) {
-    const c = this.c, g = this.game, color = w.own ? WHITE : RED, dome = w.dome ?? 0, on = w.own && w.ship !== undefined && g.selected.includes(w.ship), hot = w.own && !g.arm && !g.moving && g.mouse.over && g.heloAt(g.mouse.x, g.mouse.y)?.id === w.id;
+    const c = this.c, g = this.game, color = w.own ? WHITE : RED;
+    if (w.err) { // heard, not seen
+      this.ring(w.x, w.z, w.err, w.ratio, w.axis); c.save(); c.globalAlpha *= 0.4; c.fillStyle = this.hatchRed; c.fill(); c.restore(); this.stroke(RED, 1.1, 0.85, [5, 5]);
+      this.rotor(s, 0, RED); this.text('Helicopter', s.x + 17, s.y - 1, { color, bold: true }); this.text(`±${km(w.err)} km`, s.x + 17, s.y + 13, { size: 11, alpha: 0.85, color }); return;
+    }
+    const dome = w.dome ?? 0, on = w.own && w.ship !== undefined && g.selected.includes(w.ship), hot = w.own && !g.arm && !g.moving && g.mouse.over && g.heloAt(g.mouse.x, g.mouse.y)?.id === w.id;
     if (w.spot && w.state !== 'home' && w.state !== 'land') {
       const p = this.at(w.spot.x, 0, w.spot.z); if (dist(w, w.spot) > 60) { c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(p.x, p.y); this.line = [s, p]; this.stroke(WHITE, 1.1, on ? 0.8 : 0.35, [3, 5]); c.beginPath(); c.arc(p.x, p.y, 4, 0, TAU); this.stroke(WHITE, 1.25, on ? 0.9 : 0.45); }
     }
@@ -338,10 +355,7 @@ export class Overlay {
       if (q.y - p.y > 9) { c.beginPath(); c.moveTo(p.x, p.y + 5); c.lineTo(q.x, q.y); this.stroke(color, 1, 0.6); c.beginPath(); c.arc(q.x, q.y, 2.4, 0, TAU); c.fillStyle = color; c.fill(); }
     }
     // Zoomed out it becomes a symbol with a turning rotor, like the vessels do.
-    const small = 1 - smoothstep(0.32, 0.6, px); if (small > 0) {
-      c.save(); c.globalAlpha *= small; c.translate(s.x, s.y); c.shadowColor = 'rgba(3,30,48,.6)'; c.shadowBlur = 4; c.save(); c.rotate(w.h); c.beginPath(); c.ellipse(1.5, 0, 5.5, 3.2, 0, 0, TAU); c.rect(-11, -0.9, 9, 1.8); c.rect(-12, -3, 2, 6); c.fillStyle = color; c.fill(); c.restore();
-      c.rotate(this.t * 5); c.beginPath(); c.moveTo(-10.5, 0); c.lineTo(10.5, 0); c.moveTo(0, -10.5); c.lineTo(0, 10.5); this.stroke(color, 1.2, 0.85); c.restore();
-    }
+    const small = 1 - smoothstep(0.32, 0.6, px); if (small > 0) { c.save(); c.globalAlpha *= small; this.rotor(s, w.h, color); c.restore(); }
     const r = Math.max(15, 11 * px * clamp(g.view.cam.H / 520, 1, 3.2)); if (hot || (on && small > 0.5)) { c.beginPath(); c.arc(s.x, s.y, r + 2, 0, TAU); this.stroke(WHITE, 1.25, hot ? 0.95 : 0.6); }
     if (!w.own) { for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 6)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 6), s.y + b * r); this.stroke(RED, 1.7, 1); } this.text('Helicopter', s.x + r + 6, s.y + 1, { color, bold: true }); if (dome > 4) this.text('Sonar in the water', s.x + r + 6, s.y + 15, { color, size: 11, alpha: 0.85 }); return; }
     if (w.state === 'rise' || w.state === 'land') return;

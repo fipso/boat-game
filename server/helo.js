@@ -1,6 +1,6 @@
-import { CREW, HELO, LIGHT_TORPEDO, SAM, UNITS } from '../shared/config.js';
+import { CREW, HELO, LIGHT_TORPEDO, PING, SAM, UNITS } from '../shared/config.js';
 import { angleDiff, approach, bearing, clamp, dist, headingTo, TAU } from '../shared/math.js';
-import { domainOf, layer, muffled, reveal } from './sensors.js';
+import { carries, crossing, domainOf, guess, listeners, muffled, notices, reveal } from './sensors.js';
 import { spawn } from './weapons.js';
 import { enemyOf } from './world.js';
 /** @import { Side, Vec2 } from '../shared/types.js' */
@@ -28,7 +28,8 @@ import { enemyOf } from './world.js';
  * @property {string | null} aim  Contact it is about to attack.
  * @property {number} hull
  * @property {number} until   Listens at this place until then.
- * @property {boolean} heard  The enemy heard it ping here.
+ * @property {(Vec2 & { err: number, ratio: number, axis: number }) | null} heard  Where the enemy heard it ping, as well as they can tell.
+ * @property {number} ang     How that guess is off, the same way every time.
  * @property {number} ping    Seconds until the next ping.
  * @property {number} rest    Seconds until the next torpedo.
  *
@@ -73,7 +74,7 @@ export function orderHelo(w, u, p) {
   const at = deck(u), fish = loaded(b);
   b.out = spawn(w, {
     side: u.side, kind: 'helo', ...at, h: u.h, left: HELO.fuel, from: u, state: 'rise', dome: 0,
-    flight: { vx: Math.cos(u.h) * u.v, vz: Math.sin(u.h) * u.v, spot, post: spot, next: 'go', hop: 0, idle: false, fish, load: fish, aim: null, hull: HELO.hull, until: 0, heard: false, ping: 0, rest: 0 },
+    flight: { vx: Math.cos(u.h) * u.v, vz: Math.sin(u.h) * u.v, spot, post: spot, next: 'go', hop: 0, idle: false, fish, load: fish, aim: null, hull: HELO.hull, until: 0, heard: null, ang: w.rand() * TAU, ping: 0, rest: 0 },
   });
   w.log(u.side, `${u.name}: helicopter is taking off`, 'info', u);
   return true;
@@ -135,13 +136,13 @@ export function stepHelo(w, o, dt) {
     case 'go': {
       const c = quarry(w, o, f); if (c && ready(w, o, f, s, c)) { f.aim = c.id; o.state = 'strike'; return; }
       if (c && dist(f.post, c) > 1300) f.post = beside(w, o, f, c);
-      fly(w, o, f, f.post, HELO.cruise, dt); if (dist(o, f.post) < 25 && still) { o.state = 'dip'; f.until = 0; f.heard = false; } return;
+      fly(w, o, f, f.post, HELO.cruise, dt); if (dist(o, f.post) < 25 && still) { o.state = 'dip'; f.until = 0; f.heard = null; } return;
     }
     case 'dip': return dip(w, o, f, s, dt);
-    case 'haul': fly(w, o, f, o, HELO.hover, dt); o.dome = Math.max(0, dome - HELO.haul * dt); if (!o.dome) { o.state = f.next; f.heard = false; } return;
+    case 'haul': fly(w, o, f, o, HELO.hover, dt); o.dome = Math.max(0, dome - HELO.haul * dt); if (!o.dome) { o.state = f.next; f.heard = null; } return;
     case 'strike': return strike(w, o, f, s, dt);
     case 'home':
-      if (dome) { fly(w, o, f, o, HELO.hover, dt); o.dome = Math.max(0, dome - HELO.haul * dt); f.heard = false; return; }
+      if (dome) { fly(w, o, f, o, HELO.hover, dt); o.dome = Math.max(0, dome - HELO.haul * dt); f.heard = null; return; }
       if (!home) { o.state = 'go'; return; } // nowhere to land: it fights on until the fuel is gone
       fly(w, o, f, home, dist(o, home) < 160 ? home.y + 13 : HELO.cruise, dt, Math.cos(u.h) * u.v, Math.sin(u.h) * u.v);
       if (dist(o, home) < 9 && o.y < home.y + 16) o.state = 'land'; return;
@@ -193,18 +194,20 @@ function dip(w, o, f, s, dt) {
   }
 }
 
-/** Pings under the helicopter. Whoever hears it learns where the helicopter is, but nothing about the ship. @param {World} w @param {Weapon} o @param {Flight} f */
+/** Pings under the helicopter. Whoever hears it learns roughly where the helicopter is, but nothing about the ship. @param {World} w @param {Weapon} o @param {Flight} f */
 function ping(w, o, f) {
-  const at = { x: o.x, z: o.z }, dome = o.dome ?? 0, foe = enemyOf(o.side), ev = { type: 'ping', ...at, r: HELO.ping, own: o.side, air: true }; let found = 0, heard = false;
-  for (const e of w.units) {
-    if (e.side === o.side || !e.spec.sonar) continue;
-    const d = dist(at, e), reach = HELO.ping * (layer(dome, e.depth) < 1 ? 0.55 : 1); if (d > reach * 2 || muffled(w, at, e)) continue;
-    if (!e.spec.land && d < reach) { const c = reveal(w, o.side, e, 40); c.domain = domainOf(e); if (d < HELO.ping * 0.6) c.cls = e.cls; found++; }
-    if (!heard && !f.heard) w.log(foe, `${e.name}: helicopter sonar, bearing ${String(bearing(headingTo(e, at))).padStart(3, '0')}`, 'warn', at);
-    heard = true;
+  const at = { x: o.x, z: o.z, depth: o.dome ?? 0 }, foe = enemyOf(o.side), ev = { type: 'ping', r: HELO.ping, own: o.side, air: true }; let found = 0;
+  for (const e of w.of(foe)) {
+    const d = dist(at, e); if (d >= carries(HELO.ping, at.depth, e.depth) || muffled(w, at, e)) continue;
+    const c = reveal(w, o.side, e, 40); c.domain = domainOf(e); if (d < HELO.ping * 0.6) c.cls = e.cls; found++;
   }
-  f.heard ||= heard; w.tell(o.side, ev); if (heard) w.tell(foe, ev);
-  if (found) w.log(o.side, `${callsign(o)}: ${found} echo${found > 1 ? 'es' : ''}`, 'good', o);
+  w.tell(o.side, { ...ev, x: o.x, z: o.z }); if (found) w.log(o.side, `${callsign(o)}: ${found} echo${found > 1 ? 'es' : ''}`, 'good', o);
+
+  const { ears, name } = listeners(w, foe, at, HELO.ping / PING.range); if (!ears.length) return;
+  const fix = crossing(ears, at), p = guess(at, { ang: f.ang, ...fix });
+  if (!f.heard) w.log(foe, `${name}: helicopter sonar, bearing ${String(bearing(headingTo(ears[0], p))).padStart(3, '0')}`, 'warn', p);
+  f.heard = { ...p, ...fix };
+  const seen = w.of(foe).some((e) => notices(w, e, o)); w.tell(foe, { ...ev, ...(seen ? { x: o.x, z: o.z } : { ...p, ears: ears.map(({ x, z }) => ({ x, z })) }) });
 }
 
 /** Flies at the submarine and drops a torpedo just short of it. @param {World} w @param {Weapon} o @param {Flight} f @param {{ rest: number, cone: number }} s @param {number} dt */

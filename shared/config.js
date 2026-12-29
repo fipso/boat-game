@@ -85,8 +85,14 @@ export const SAM = { speed: 470, range: 3400, cooldown: 1.7, kill: 0.7 };
 /** Close-in turrets. Each one fires a burst every `interval` seconds and needs `swing` seconds to turn to the next missile. */
 export const TURRET = { range: 420, interval: 0.25, kill: 0.15, swing: 0.4 };
 export const GUN = { cooldown: 2.1, shell: 430, spread: 130, tighten: 0.78, minSpread: 15, damage: 6 };
-export const BUOY = { range: 2600, sonar: 2100, life: 300, flight: 260 };
-export const PING = { range: 3400, cooldown: 14 };
+/** `heard` is how far off a buoy picks up a ping. */
+export const BUOY = { range: 2600, sonar: 2100, heard: 4200, life: 300, flight: 260 };
+/**
+ * An echo has to come back, so a ping is `heard` much farther than the `range` it finds things at. `layer` is what
+ * is left of both across the thermal layer. Whoever hears one is off by `far` of the distance along the bearing
+ * and by `wide` of it to the side, never less than `close` metres.
+ */
+export const PING = { range: 3400, heard: 6800, layer: 0.55, far: 0.3, wide: 0.06, close: 60, cooldown: 14 };
 /**
  * The helicopter, flying from the `pad` in a vessel's spec. It lowers a sonar on a cable to `dip` metres, under the
  * thermal layer, and pings with it. `reserve` is the fuel in seconds it wants to have left over the deck, `deck` how

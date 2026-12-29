@@ -38,7 +38,7 @@ export class Game {
     this.diving = null;
     /** @type {{ x0: number, y0: number, x1: number, y1: number } | null} */
     this.box = null;
-    /** @type {{ x: number, z: number, r: number, t: number }[]} */
+    /** Active sonar on screen. `ears` are the listeners that only know roughly where it came from. @type {{ x: number, z: number, r: number, ears?: Vec2[], t: number }[]} */
     this.pings = [];
     this.menu = true;
   }
