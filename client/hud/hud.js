@@ -2,11 +2,13 @@ import { CREW, KNOT, km, MISSILE, PING, SPEED_LEVELS, TOW, UNITS } from '../../s
 import { bearing, clamp } from '../../shared/math.js';
 import { after, campaign, open, victories, win } from '../campaign.js';
 import { SORTIE } from '../overlay.js';
+import { layout } from './layout.js';
 import { helicopter, profile } from './profiles.js';
 import './hud.css';
-/** @import { GameEvent, Objective, Posture, Station, TorpedoMode, UnitClass, UnitView, Welcome } from '../../shared/types.js' */
+/** @import { GameEvent, Objective, Posture, ShipClass, Station, TorpedoMode, UnitClass, UnitView, Welcome } from '../../shared/types.js' */
 /** @import { Mission } from '../../server/missions/index.js' */
 /** @import { Arm, Game } from '../game.js' */
+/** @import { Module } from './layout.js' */
 /** @import { Sound } from '../audio/sound.js' */
 
 /** @param {string} html @returns {HTMLElement} */
@@ -58,7 +60,7 @@ export class Hud {
     this.game = game; this.sound = sound; this.root = root; root.replaceChildren();
     /** @type {{ id: number, cls: UnitClass, name: string, el: HTMLElement }[]} */
     this.bays = [];
-    this.cls = ''; this.wait = 0; this.goalKey = ''; this.turned = 0;
+    this.fit = layout(['frigate']); this.cls = ''; this.wait = 0; this.goalKey = ''; this.turned = 0;
 
     this.console = el(`<div class="console"><div class="brief" role="tooltip"><div></div></div><div class="plate"><div class="bays"></div>
       <div class="cell helm"><div class="cap"><span data-name></span><span class="key" data-role></span></div>
@@ -220,6 +222,7 @@ export class Hud {
 
   /** @param {UnitView[]} units */
   makeBays(units) {
+    this.fit = layout(units.map((u) => /** @type {ShipClass} */ (u.cls))); /** @type {HTMLElement} */ ($(this.console, '.arms')).style.width = `${this.fit.width}px`;
     this.bays = units.map((u, i) => { const n = el(`<div class="bay"><button class="pick" data-unit="${u.id}"><span class="cap"><span>${u.name}</span><span class="key">${i + 1}</span></span>${profile(u.cls, `hp${u.id}`)}<dl><span class="num" data-kn></span><span data-info></span></dl></button><div class="crew" role="group" aria-label="Crew of ${u.name}">${STATIONS.map((s) => `<button data-crew="${s.id}" data-of="${u.id}" aria-label="${s.name}"><svg viewBox="0 0 16 16">${s.icon}</svg>${CREW[s.id].length > 1 ? `<span>${'<i></i>'.repeat(u.crew[s.id].level)}</span>` : ''}</button>`).join('')}</div></div>`); $(this.console, '.bays').append(n); return { id: u.id, cls: u.cls, name: u.name, el: n }; });
   }
   /** @param {{ id: number, cls: UnitClass, el: HTMLElement }} b @param {UnitView | undefined} u */
@@ -241,20 +244,21 @@ export class Hud {
 
   /** @param {UnitClass} cls */
   makeArms(cls) {
-    this.cls = cls; const s = UNITS[cls], out = [], n = s.tubes, step = n > 2 ? 32 : 34;
+    this.cls = cls; const s = UNITS[cls], { slots, at, tight } = this.fit, n = s.tubes, step = n > 2 ? 32 : 34; let out = '', end = 0;
+    const put = (/** @type {Module} */ id, /** @type {string} */ html) => { if (at[id] > end) out += `<div class="cover" style="width:${at[id] - end}px" aria-hidden="true"><i></i></div>`; out += html; end = at[id] + slots[id]; };
     if (n) {
       const cols = 2, tube = (/** @type {number} */ i) => { const x = 15 + (i % cols) * step, y = n > 2 ? 15 + Math.floor(i / cols) * step : 30; return `<circle class="bore" cx="${x}" cy="${y}" r="13"/><circle class="load" cx="${x}" cy="${y}" r="13" pathLength="100" stroke-dasharray="100 100" transform="rotate(-90 ${x} ${y})"/><circle class="round" cx="${x}" cy="${y}" r="7.500"/>`; };
-      out.push(`<div class="fishwrap"><button class="arm" data-arm="torpedo"><span class="cap"><span>Torpedoes</span><span class="key">Q</span></span><svg class="tubes art" width="${cols * step}" height="62">${Array.from({ length: n }, (_, i) => tube(i)).join('')}</svg><span class="foot" data-foot></span></button>
+      put('torpedo', `<div class="fishwrap" style="width:${slots.torpedo}px"><button class="arm" data-arm="torpedo"><span class="cap"><span>Torpedoes</span><span class="key">Q</span></span><svg class="tubes art" width="${cols * step}" height="62">${Array.from({ length: n }, (_, i) => tube(i)).join('')}</svg><span class="foot" data-foot></span></button>
         <div class="modes">${/** @type {TorpedoMode[]} */ (['direct', 'search', 'wait']).map((m) => `<button data-mode="${m}">${ICON[m]}${MODE[m]}</button>`).join('')}</div></div>`);
     }
-    if (s.sub) out.push(`<div class="cell stock grow"><div class="cap"><span>Torpedo room</span></div><svg width="${Math.ceil(s.torpedoes / 6) * 60}" height="60">${Array.from({ length: s.torpedoes }, (_, i) => `<path transform="translate(${Math.floor(i / 6) * 60} ${(i % 6) * 10})" d="M0 1l4 2h40q6 0 6 1.500t-6 1.500h-40l-4 2z"/>`).join('')}</svg><p data-stock></p></div>`);
-    if (s.missiles) out.push(`<button class="arm" data-arm="missile" style="width:${s.missiles > 8 ? 122 : 102}px"><span class="cap"><span>Missiles</span><span class="key">W</span></span>${rack(s.missiles, s.missiles > 8 ? 8 : s.missiles > 4 ? 4 : 2, s.missiles > 8 ? 9 : s.missiles > 4 ? 15 : 22)}<span class="foot"><span data-foot></span><span class="drum num" data-salvo></span></span></button>`);
-    if (s.gun) out.push(`<button class="arm" data-arm="gun" style="width:${s.pad ? 92 : 108}px"><span class="cap"><span>Gun</span><span class="key">E</span></span><svg class="art" width="${s.pad ? 66 : 84}" height="40" viewBox="0 0 84 40"><path fill="currentColor" d="M6 10L20 6H33L42 13V17H80V21.500H42V26L33 33H20L6 29Z"/><path d="M80 12v14" stroke="currentColor" stroke-width="1.500"/></svg><span class="foot" data-foot></span></button>`);
-    if (s.buoys) out.push(`<button class="arm" data-arm="buoy" style="width:${s.pad ? 76 : 98}px"><span class="cap"><span>Buoys</span><span class="key">R</span></span>${rack(s.buoys, s.pad ? 3 : s.buoys > 4 ? 5 : 4, 11).replaceAll('<rect', '<rect rx="5.500"')}<span class="foot" data-foot></span></button>`);
-    if (s.pad) out.push(`<div class="wing"><button class="arm" data-arm="helo"><span class="cap"><span>Helicopter</span><span class="key">V</span></span>${helicopter('fuel')}<span class="foot"><span data-foot></span><span class="num" data-slung></span></span></button><div class="hands"><button data-fly="attack"><svg viewBox="0 0 16 16">${STATIONS[0].icon}</svg>Attack</button><button data-fly="recall">${ICON.back}Recall</button></div></div>`);
-    if (s.sams) out.push(`<div class="cell guard"><div class="cap"><span>Air defence</span><span class="key" data-sams></span></div><div class="cells">${rack(s.sams, 4, 10)}<svg class="turrets art" width="${s.turrets.length * 22 - 3}" height="20">${s.turrets.map((_, i) => `<path transform="translate(${i * 22})" d="M2 19v-3h2v-8a5 5 0 0 1 10 0h5v2.500h-5v5.500h2v3z"/>`).join('')}</svg></div><div class="telegraph posture" role="group" aria-label="Air defence"><i class="lever"></i><button data-posture="hold">Hold</button><button data-posture="defend">Defend</button></div></div>`);
-    out.push(`<div class="cell sense${s.tow ? ' pair' : ''}"><div class="cap"><span>${s.radar ? 'Sensors' : 'Sonar'}</span></div>${s.radar ? '<button class="switch" data-radar aria-label="Radar">Radar<i class="rocker"></i></button>' : ''}${s.tow ? '<button class="switch" data-tow aria-label="Towed sonar"><span>Towed <span class="key">B</span></span><i class="rocker"></i></button>' : ''}<button class="ping" data-ping><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" opacity=".3"/><circle cx="22" cy="22" r="13" opacity=".5"/><circle class="cool" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="0 100"/><circle class="core" cx="22" cy="22" r="6.500"/></svg><span>Ping<small data-ping-note>F</small></span></button></div>`);
-    $(this.console, '.arms').innerHTML = out.join(''); this.resize();
+    if (s.missiles) put('missile', `<button class="arm" data-arm="missile" style="width:${slots.missile}px"><span class="cap"><span>Missiles</span><span class="key">W</span></span>${rack(s.missiles, s.missiles > 8 ? 8 : s.missiles > 4 ? 4 : 2, s.missiles > 8 ? 9 : s.missiles > 4 ? 15 : 22)}<span class="foot"><span data-foot></span><span class="drum num" data-salvo></span></span></button>`);
+    if (s.sub) put('stock', `<div class="cell stock" style="width:${slots.stock}px"><div class="cap"><span>Torpedo room</span></div><svg width="${Math.ceil(s.torpedoes / 6) * 60}" height="60">${Array.from({ length: s.torpedoes }, (_, i) => `<path transform="translate(${Math.floor(i / 6) * 60} ${(i % 6) * 10})" d="M0 1l4 2h40q6 0 6 1.500t-6 1.500h-40l-4 2z"/>`).join('')}</svg><p data-stock></p></div>`);
+    if (s.gun) put('gun', `<button class="arm" data-arm="gun" style="width:${slots.gun}px"><span class="cap"><span>Gun</span><span class="key">E</span></span><svg class="art" width="${tight ? 66 : 84}" height="40" viewBox="0 0 84 40"><path fill="currentColor" d="M6 10L20 6H33L42 13V17H80V21.500H42V26L33 33H20L6 29Z"/><path d="M80 12v14" stroke="currentColor" stroke-width="1.500"/></svg><span class="foot" data-foot></span></button>`);
+    if (s.buoys) put('buoy', `<button class="arm" data-arm="buoy" style="width:${slots.buoy}px"><span class="cap"><span>Buoys</span><span class="key">R</span></span>${rack(s.buoys, tight ? 3 : s.buoys > 4 ? 5 : 4, 11).replaceAll('<rect', '<rect rx="5.500"')}<span class="foot" data-foot></span></button>`);
+    if (s.sams) put('guard', `<div class="cell guard" style="width:${slots.guard}px"><div class="cap"><span>Air defence</span><span class="key" data-sams></span></div><div class="cells">${rack(s.sams, Math.min(s.sams, 4), 10)}<svg class="turrets art" width="${s.turrets.length * 22 - 3}" height="20">${s.turrets.map((_, i) => `<path transform="translate(${i * 22})" d="M2 19v-3h2v-8a5 5 0 0 1 10 0h5v2.500h-5v5.500h2v3z"/>`).join('')}</svg></div><div class="telegraph posture" role="group" aria-label="Air defence"><i class="lever"></i><button data-posture="hold">Hold</button><button data-posture="defend">Defend</button></div></div>`);
+    if (s.pad) put('helo', `<div class="wing" style="width:${slots.helo}px"><button class="arm" data-arm="helo"><span class="cap"><span>Helicopter</span><span class="key">V</span></span>${helicopter('fuel')}<span class="foot"><span data-foot></span><span class="num" data-slung></span></span></button><div class="hands"><button data-fly="attack"><svg viewBox="0 0 16 16">${STATIONS[0].icon}</svg>Attack</button><button data-fly="recall">${ICON.back}Recall</button></div></div>`);
+    put('sense', `<div class="cell sense${s.tow ? ' pair' : ''}" style="width:${slots.sense}px"><div class="cap"><span>${s.radar ? 'Sensors' : 'Sonar'}</span></div>${s.radar ? '<button class="switch" data-radar aria-label="Radar">Radar<i class="rocker"></i></button>' : ''}${s.tow ? '<button class="switch" data-tow aria-label="Towed sonar"><span>Towed <span class="key">B</span></span><i class="rocker"></i></button>' : ''}<button class="ping" data-ping><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" opacity=".3"/><circle cx="22" cy="22" r="13" opacity=".5"/><circle class="cool" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="0 100"/><circle class="core" cx="22" cy="22" r="6.500"/></svg><span>Ping<small data-ping-note>F</small></span></button></div>`);
+    $(this.console, '.arms').innerHTML = out; this.resize();
   }
 
   /** @param {UnitView} u */
