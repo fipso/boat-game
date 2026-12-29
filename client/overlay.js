@@ -19,6 +19,8 @@ export class Overlay {
     this.outlines = {};
     /** Name labels already placed this frame. @type {{ x: number, y: number }[]} */
     this.labels = [];
+    /** Screen points of the path just traced, until it is stroked. @type {{ x: number, y: number }[] | null} */
+    this.line = null;
     this.sight = new RadarCache(game.terrain);
     this.hatch = this.makeHatch(WHITE); this.hatchRed = this.makeHatch(RED);
   }
@@ -39,14 +41,37 @@ export class Overlay {
   }
   /** @param {number} x @param {number} y @param {number} z */
   at(x, y, z) { return this.game.view.project(x, y, z); }
-  /** @param {Vec2[]} pts @param {number} [y] */
-  trace(pts, y = 0) { const c = this.c; c.beginPath(); pts.forEach((p, i) => { const s = this.at(p.x, y, p.z); if (i) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); }); }
+  /** Starts a path through points on the sea. The next `stroke` draws only what of it is on screen. @param {Vec2[]} pts @param {number} [y] */
+  trace(pts, y = 0) { const c = this.c, s = pts.map((p) => this.at(p.x, y, p.z)); c.beginPath(); s.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); this.line = s; }
+  /**
+   * Swaps the path for the pieces of a line that cross the screen. Zoomed in, a course or a range ring
+   * runs for hundreds of thousands of pixels, and dashing all of it costs whole frames.
+   * Each piece starts where the dash pattern starts again, so dashes don't crawl while the view moves.
+   * @param {{ x: number, y: number }[]} s screen points @param {number[]} dash
+   */
+  clip(s, dash) {
+    const m = 24, x0 = -m, y0 = -m, x1 = (this.w ?? 0) + m, y1 = (this.h ?? 0) + m;
+    if (s.every((p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)) return;
+    const c = this.c, period = dash.reduce((a, b) => a + b, 0) * (dash.length % 2 ? 2 : 1); let along = 0, open = false;
+    c.beginPath();
+    for (let i = 1; i < s.length; i++) {
+      const a = s[i - 1], b = s[i], dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy); if (!(len < Infinity)) { open = false; continue; } if (!(len > 0)) continue;
+      // Liang-Barsky: the part of the segment inside the box is t0..t1.
+      let t0 = 0, t1 = 1;
+      const keep = (/** @type {number} */ p, /** @type {number} */ q) => { if (p === 0) return q >= 0; const r = q / p; if (p < 0) { if (r > t1) return false; t0 = Math.max(t0, r); } else { if (r < t0) return false; t1 = Math.min(t1, r); } return true; };
+      if (keep(-dx, a.x - x0) && keep(dx, x1 - a.x) && keep(-dy, a.y - y0) && keep(dy, y1 - a.y)) {
+        if (!open || t0 > 0) { const k = t0 - (period ? (along + t0 * len) % period : 0) / len; c.moveTo(a.x + dx * k, a.y + dy * k); } // back off the screen to where a dash begins
+        c.lineTo(a.x + dx * t1, a.y + dy * t1); open = t1 >= 1;
+      } else open = false;
+      along += len;
+    }
+  }
   /** Circle or ellipse lying on the sea. @param {number} x @param {number} z @param {number} r @param {number} [ratio] @param {number} [axis] */
   ring(x, z, r, ratio = 1, axis = 0) {
     const n = 72; this.trace(Array.from({ length: n + 1 }, (_, i) => { const a = (i / n) * TAU, u = Math.cos(a) * r, v = Math.sin(a) * r * ratio; return { x: x + u * Math.cos(axis) - v * Math.sin(axis), z: z + u * Math.sin(axis) + v * Math.cos(axis) }; }));
   }
   /** @param {string} color @param {number} width @param {number} alpha @param {number[]} [dash] */
-  stroke(color, width, alpha, dash = []) { const c = this.c; c.save(); c.strokeStyle = color; c.lineWidth = width; c.globalAlpha *= alpha; c.setLineDash(dash); c.stroke(); c.restore(); }
+  stroke(color, width, alpha, dash = []) { const c = this.c; if (this.line) this.clip(this.line, dash); this.line = null; c.save(); c.strokeStyle = color; c.lineWidth = width; c.globalAlpha *= alpha; c.setLineDash(dash); c.stroke(); c.restore(); }
   /** Hull seen from above. @param {UnitClass} cls @param {number} x @param {number} z @param {number} h @param {number} [y] @param {number} [gap] Clearance around the hull */
   hullPath(cls, x, z, h, y = 0, gap = 0) {
     const o = (this.outlines[cls] ??= outline(cls)); this.trace([...o, o[0]].map(([p, q]) => { const a = p + Math.sign(p) * gap, b = q + Math.sign(q) * gap; return { x: x + Math.cos(h) * a - Math.sin(h) * b, z: z + Math.sin(h) * a + Math.cos(h) * b }; }), y);
@@ -104,7 +129,7 @@ export class Overlay {
     const { rims, shadows } = this.sight.get(String(from.id), from, range), color = foe ? RED : WHITE;
     c.save(); c.globalAlpha = show;
     for (const s of shadows) {
-      this.trace(s); c.closePath(); c.fillStyle = 'rgba(4,38,62,.24)'; c.fill();
+      this.trace([...s, s[0]]); c.fillStyle = 'rgba(4,38,62,.24)'; c.fill();
       c.save(); c.globalAlpha *= 0.32; c.fillStyle = foe ? this.hatchRed : this.hatch; c.fill(); c.restore(); this.stroke(color, 1, 0.3);
     }
     for (const r of rims) { this.trace(r); this.stroke(color, 1, foe ? 0.6 : 0.4); }

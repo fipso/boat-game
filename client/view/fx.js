@@ -13,21 +13,25 @@ export const RING = 0, FOAM = 1, GLOW = 2, SHADE = 3;
 /** @param {number} max @param {Record<string, number>} layout @param {THREE.ShaderMaterialParameters} material */
 function pool(max, layout, material) {
   const g = new THREE.InstancedBufferGeometry(), quad = new THREE.PlaneGeometry(2, 2);
-  g.index = quad.index; g.setAttribute('position', quad.attributes.position); g.instanceCount = max;
+  g.index = quad.index; g.setAttribute('position', quad.attributes.position); g.instanceCount = 0;
   /** @type {Record<string, THREE.InstancedBufferAttribute>} */
   const attr = {};
   for (const [name, n] of Object.entries(layout)) { const a = new THREE.InstancedBufferAttribute(new Float32Array(max * n), n); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); attr[name] = a; }
   attr.aLife.array.fill(-1e6);
   const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, ...material }));
   mesh.frustumCulled = false;
-  let next = 0;
-  /** @param {Record<string, number[]>} values */
+  // Only slots written since the pool last went quiet are drawn, so a calm sea costs nothing. The mesh stays
+  // visible with no instances, which draws nothing but has its shader built before the first shot.
+  let next = 0, used = 0, until = -Infinity;
+  /** @param {Record<string, number[]>} values `aLife` is birth and length of life */
   const put = (values) => {
     for (const k in values) { const a = attr[k]; a.set(values[k], next * a.itemSize); a.addUpdateRange(next * a.itemSize, a.itemSize); a.needsUpdate = true; }
-    next = (next + 1) % max;
+    until = Math.max(until, values.aLife[0] + values.aLife[1]); next = (next + 1) % max; used = Math.min(max, used + 1); g.instanceCount = used;
   };
+  /** Once everything has died, starts again from the first slot. @param {number} time */
+  const update = (time) => { if (time > until) { next = used = g.instanceCount = 0; until = -Infinity; } };
   const flush = () => { for (const a of Object.values(attr)) a.clearUpdateRanges(); };
-  return { mesh, put, flush };
+  return { mesh, put, update, flush };
 }
 
 export class Fx {
@@ -92,7 +96,7 @@ export class Fx {
   }
 
   /** @param {number} t @param {number} minSize smallest particle radius, keeps effects readable when zoomed out */
-  update(t, minSize) { this.time = t; this.uniforms.uT.value = t; this.uniforms.uMin.value = minSize; }
+  update(t, minSize) { this.time = t; this.uniforms.uT.value = t; this.uniforms.uMin.value = minSize; this.puffs.update(t); this.marks.update(t); }
   flushed() { this.puffs.flush(); this.marks.flush(); }
 
   /**

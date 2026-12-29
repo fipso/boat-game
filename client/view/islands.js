@@ -8,6 +8,8 @@ import { noiseMap } from './noise.js';
 /** @import { Shape } from './foliage.js' */
 
 const CELL = 10, TILE = 800, N = TILE / CELL;
+/** Close up, a tile's plants are drawn in square patches of this many per side, and only the ones near the view. */
+const SPLIT = 4, PATCH = TILE / SPLIT;
 /** View heights where each level of detail ends; past the last one plants are only colour on the ground. */
 const LEVELS = [760, 2000, 7500], SHRUBS = 2600;
 /** Grid cells per land quad at each level. The coast is cut per pixel, so it stays sharp on a coarse grid. */
@@ -138,22 +140,39 @@ export function createIslands(terrain, heights) {
   const leafDepth = depth(0.13), stoneDepth = depth(0);
   const KINDS = { tree1: { shape: tree(3, 1.25), leaf: true }, tree2: { shape: tree(8, 1.35), leaf: true }, palm: { shape: palm(5), leaf: true }, shrub: { shape: tree(21, 0), leaf: true }, rock: { shape: boulder(4), leaf: false } };
   /** @typedef {keyof typeof KINDS} Kind */
-  /** @type {{ mesh: THREE.Mesh, kind: Kind, geometry: THREE.InstancedBufferGeometry, ranges: Shape['ranges'] }[]} */
+  /** `near` holds the patches drawn this frame and nothing else, so the rest cost nothing. @typedef {{ x: number, z: number, near: THREE.Group, cells: { mesh: THREE.Mesh, kind: Kind, i: number, j: number }[], split: boolean }} Patches */
+  /** One mesh per kind and tile. @type {{ mesh: THREE.Mesh, kind: Kind, geometry: THREE.InstancedBufferGeometry, ranges: Shape['ranges'], tile: Patches }[]} */
   const plants = [];
   /** @type {{ geometry: THREE.BufferGeometry, ranges: Shape['ranges'] }[]} */
   const tiles = [];
+  /** Tiles with plants, and the same plants again per patch for close up. @type {Patches[]} */
+  const patched = [];
   let level = 0;
   /** @param {THREE.InstancedBufferGeometry} g @param {Shape['ranges']} r @param {Kind} kind @param {number} l */
   const range = (g, r, kind, l) => { const [start, count] = r[Math.min(2, l + (kind === 'shrub' ? 1 : 0))]; g.setDrawRange(start, count); };
-  /** @param {Kind} kind @param {number[]} data @param {THREE.Sphere} sphere */
-  const plant = (kind, data, sphere) => {
-    if (!data.length) return; const { shape, leaf } = KINDS[kind], g = new THREE.InstancedBufferGeometry(), b = new THREE.InstancedInterleavedBuffer(new Float32Array(data), 8);
-    g.index = shape.geometry.index; for (const k of ['position', 'normal', 'aInfo']) g.setAttribute(k, shape.geometry.attributes[k]);
-    g.setAttribute('iPos', new THREE.InterleavedBufferAttribute(b, 4, 0)); g.setAttribute('iVar', new THREE.InterleavedBufferAttribute(b, 4, 4)); g.instanceCount = data.length / 8; g.boundingSphere = sphere; range(g, shape.ranges, kind, 0);
-    const m = new THREE.Mesh(g, leaf ? leaves : stones); m.customDepthMaterial = leaf ? leafDepth : stoneDepth; m.castShadow = m.receiveShadow = true;
-    // Shadows are soft, so a coarser shape casts the same one.
-    m.onBeforeShadow = () => range(g, shape.ranges, kind, level + 1); m.onAfterShadow = () => range(g, shape.ranges, kind, level);
-    group.add(m); plants.push({ mesh: m, kind, geometry: g, ranges: shape.ranges });
+  /** @param {Kind} kind @param {number[]} data @param {THREE.Sphere} sphere @param {Patches} tile @param {number} top highest ground in the tile */
+  const plant = (kind, data, sphere, tile, top) => {
+    if (!data.length) return; const { shape, leaf } = KINDS[kind], n = data.length / 8;
+    // Sorted by patch, so each patch is one run of the buffer the whole tile draws from.
+    const at = (/** @type {number} */ k, /** @type {number} */ o, /** @type {number} */ from) => clamp(Math.floor((data[k * 8 + o] - from) / PATCH), 0, SPLIT - 1);
+    const cell = Array.from({ length: n }, (_, k) => at(k, 2, tile.z) * SPLIT + at(k, 0, tile.x)), order = Array.from({ length: n }, (_, k) => k).sort((a, b) => cell[a] - cell[b]);
+    const sorted = new Float32Array(data.length); order.forEach((k, i) => { for (let o = 0; o < 8; o++) sorted[i * 8 + o] = data[k * 8 + o]; });
+    const b = new THREE.InstancedInterleavedBuffer(sorted, 8);
+    /** @param {number} start @param {number} count @param {THREE.Sphere} bound @param {boolean} near only ever drawn close up */
+    const make = (start, count, bound, near) => {
+      const g = new THREE.InstancedBufferGeometry(); g.index = shape.geometry.index; for (const k of ['position', 'normal', 'aInfo']) g.setAttribute(k, shape.geometry.attributes[k]);
+      g.setAttribute('iPos', new THREE.InterleavedBufferAttribute(b, 4, start * 8)); g.setAttribute('iVar', new THREE.InterleavedBufferAttribute(b, 4, start * 8 + 4)); g.instanceCount = count; g.boundingSphere = bound; range(g, shape.ranges, kind, 0);
+      const m = new THREE.Mesh(g, leaf ? leaves : stones); m.customDepthMaterial = leaf ? leafDepth : stoneDepth; m.castShadow = m.receiveShadow = true;
+      // Shadows are soft, so a coarser shape casts the same one.
+      const lod = () => (near ? 0 : level); m.onBeforeShadow = () => range(g, shape.ranges, kind, lod() + 1); m.onAfterShadow = () => range(g, shape.ranges, kind, lod());
+      return { m, g };
+    };
+    const whole = make(0, n, sphere, false); group.add(whole.m); plants.push({ mesh: whole.m, kind, geometry: whole.g, ranges: shape.ranges, tile });
+    for (let s = 0; s < n;) {
+      const c = cell[order[s]]; let e = s; while (e < n && cell[order[e]] === c) e++;
+      const i = c % SPLIT, j = Math.floor(c / SPLIT), bound = new THREE.Sphere(new THREE.Vector3(tile.x + (i + 0.5) * PATCH, top / 2, tile.z + (j + 0.5) * PATCH), Math.hypot(PATCH / 2, PATCH / 2, top / 2) + 20);
+      const part = make(s, e - s, bound, true); part.m.matrixAutoUpdate = false; tile.cells.push({ mesh: part.m, kind, i, j }); s = e;
+    }
   };
 
   const drift = createDrift(shared); group.add(drift.group);
@@ -208,16 +227,28 @@ export function createIslands(terrain, heights) {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('aMix', new THREE.Float32BufferAttribute(mix, 2)); g.setIndex(index); g.boundingSphere = sphere;
       g.setDrawRange(...ranges[0]); const m = new THREE.Mesh(g, land); m.castShadow = m.receiveShadow = true; group.add(m); tiles.push({ geometry: g, ranges });
     }
-    for (const kind of /** @type {Kind[]} */ (Object.keys(grown))) plant(kind, grown[kind], sphere);
+    /** @type {Patches} */
+    const tile = { x: tx, z: tz, near: new THREE.Group(), cells: [], split: false };
+    for (const kind of /** @type {Kind[]} */ (Object.keys(grown))) plant(kind, grown[kind], sphere, tile, top);
+    if (tile.cells.length) { group.add(tile.near); patched.push(tile); }
     drift.add(loose, sphere);
   }
 
-  /** @param {number} H view height @param {number} px world metres per pixel @param {number} time @param {number} chart 0..1 */
-  const update = (H, px, time, chart) => {
+  /**
+   * @param {number} H view height @param {number} px world metres per pixel @param {number} time @param {number} chart 0..1
+   * @param {{ x0: number, z0: number, x1: number, z1: number }} [view] sea the camera sees, with room for whatever leans or throws a shadow into it
+   */
+  const update = (H, px, time, chart, view) => {
     shared.uChart.value = chart; shared.uPx.value = px; shared.uT.value = time;
     const seen = Math.sqrt(H * px * 1000), l = H >= LEVELS[2] ? 3 : seen < LEVELS[0] ? 0 : seen < LEVELS[1] ? 1 : 2, // dense screens keep the detail longer
       shown = l < 3, shrubs = H < SHRUBS;
-    for (const p of plants) { p.mesh.visible = shown && (shrubs || p.kind !== 'shrub'); if (l !== level) range(p.geometry, p.ranges, p.kind, l); }
+    // Close up the view is a sliver of a tile, so only the patches near it are drawn. Once half of a tile's patches are in view, the whole tile is fewer draws.
+    for (const t of patched) {
+      const on = l === 0 && view ? t.cells.filter((c) => { const x = t.x + c.i * PATCH, z = t.z + c.j * PATCH; return x < view.x1 && x + PATCH > view.x0 && z < view.z1 && z + PATCH > view.z0 && (shrubs || c.kind !== 'shrub'); }) : [];
+      t.split = l === 0 && !!view && on.length * 2 <= t.cells.length;
+      const want = t.split ? on : [], has = t.near.children; if (want.length !== has.length || want.some((c, i) => has[i] !== c.mesh)) { t.near.clear(); for (const c of want) t.near.add(c.mesh); }
+    }
+    for (const p of plants) { p.mesh.visible = shown && (shrubs || p.kind !== 'shrub') && !p.tile.split; if (l !== level) range(p.geometry, p.ranges, p.kind, l); }
     if (l !== level) for (const t of tiles) t.geometry.setDrawRange(...t.ranges[Math.log2(STRIDE[l])]);
     drift.update(H); level = l;
   };

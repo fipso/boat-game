@@ -10,7 +10,16 @@ const STORE = 'boat-game.sound';
 /** Sounds with more than one take. @type {Record<'gun' | 'launch' | 'sam' | 'boomShell' | 'boomAir' | 'splash' | 'creak' | 'gull', Recipe[]>} */
 const TAKES = { gun: ['gun1', 'gun2'], launch: ['launch1', 'launch2'], sam: ['sam1', 'sam2'], boomShell: ['boomShell1', 'boomShell2'], boomAir: ['boomAir1', 'boomAir2'], splash: ['splash1', 'splash2', 'splash3'], creak: ['creak1', 'creak2', 'creak3'], gull: ['gull1', 'gull2', 'gull3'] };
 /** @typedef {Recipe | keyof typeof TAKES} Name */
-/** @typedef {{ gain?: number, pan?: number, rate?: number, delay?: number, cut?: number, space?: number, every?: number, bus?: AudioNode }} Shot */
+/** `hold`: seconds before it fades out, 0 to play it to the end. @typedef {{ gain?: number, pan?: number, rate?: number, delay?: number, cut?: number, space?: number, every?: number, bus?: AudioNode, hold?: number }} Shot */
+/** `short` voices were given a `hold` and end by themselves. @typedef {{ name: Name, at: number, src: AudioBufferSourceNode, gain: GainNode, short: boolean }} Voice */
+/** Copies of one sound that may ring at once. Long blasts and launches pile into mud, so a new one fades out the oldest. @type {Partial<Record<Name, number>>} */
+const POLY = { launch: 3, sam: 3, tube: 2, boomAir: 3, boomHull: 3, boomShell: 4, boomSea: 2, splash: 4, dirt: 3, gun: 4, turret: 3, sinking: 2, fizz: 2 };
+/** One shots at once, all sounds together. Past this the oldest makes room. */
+const VOICES = 32;
+/** Seconds within which copies of a sound count as one burst: each one after the first is a little quieter. */
+const CROWD = 0.5;
+/** Game seconds between missiles of one launcher that make them a volley. Volleys leave `MISSILE.ripple` apart, single shots `cooldown`. */
+const RIPPLE = 0.6;
 
 /** A loop that is always running and only changes its level, side and pitch. */
 class Bed {
@@ -43,7 +52,13 @@ export class Sound {
     this.rendered = false;
     /** @type {Map<string, number>} */
     this.last = new Map();
-    this.voices = 0; this.under = 0; this.shore = { near: 0, pan: 0, wait: 0 };
+    /** Take each sound used last, so two in a row are never the same recording. @type {Map<string, number>} */
+    this.took = new Map();
+    /** When each launcher last fired, for telling a volley from single shots. @type {Map<string, number>} */
+    this.launched = new Map();
+    /** One shots still ringing, oldest first. @type {Voice[]} */
+    this.live = [];
+    this.under = 0; this.shore = { near: 0, pan: 0, wait: 0 };
     this.heat = 0; this.watch = 0; this.alarm = { wait: 0, for: 0 }; this.gullIn = 4; this.creakIn = 8; this.ended = false; this.paused = false; this.fired = false;
     /** @type {Command[]} */
     this.orders = [];
@@ -94,14 +109,32 @@ export class Sound {
   // ---- one shots
 
   /** @param {Name} name @param {Shot} [o] */
-  play(name, { gain = 1, pan = 0, rate = 1, delay = 0, cut = 0, space = 0, every = 0.03, bus } = {}) {
-    const r = this.rig; if (!r || r.ctx.state !== 'running' || gain < 0.004 || this.voices > 40) return;
-    const c = r.ctx, now = c.currentTime; if (now - (this.last.get(name) ?? -9) < every) return; this.last.set(name, now);
-    const takes = name in TAKES ? TAKES[/** @type {keyof typeof TAKES} */ (name)] : null, b = this.bank[takes ? takes[Math.floor(Math.random() * takes.length)] : /** @type {Recipe} */ (name)]; if (!b) return;
+  play(name, { gain = 1, pan = 0, rate = 1, delay = 0, cut = 0, space = 0, every = 0.03, bus, hold = 0 } = {}) {
+    const r = this.rig; if (!r || r.ctx.state !== 'running' || gain < 0.004) return;
+    const c = r.ctx, now = c.currentTime, at = now + delay; if (now - (this.last.get(name) ?? -9) < every) return; this.last.set(name, now);
+    const b = this.bank[this.take(name)]; if (!b) return;
+    // Out at sea the same sound piling up gets fuller, not louder, and the oldest copies make room. Console clicks stay as they are.
+    const same = this.live.filter((v) => v.name === name), full = same.filter((v) => !v.short); if (bus === r.world) gain /= Math.sqrt(1 + same.filter((v) => Math.abs(at - v.at) < CROWD).length * 0.7);
+    if (!hold && full.length >= (POLY[name] ?? 6)) this.fade(full[0], now);
+    if (this.live.length >= VOICES) this.fade(this.live[0], now);
     const s = c.createBufferSource(), g = c.createGain(), p = c.createStereoPanner(); s.buffer = b; s.playbackRate.value = rate; g.gain.value = gain; p.pan.value = clamp(pan, -1, 1);
     if (cut) { const f = c.createBiquadFilter(); f.frequency.value = cut; s.connect(f).connect(g); } else s.connect(g);
     g.connect(p).connect(bus ?? r.ui); if (space) { const w = c.createGain(); w.gain.value = space; p.connect(w).connect(r.send); }
-    this.voices++; s.onended = () => { this.voices--; }; s.start(now + delay);
+    /** @type {Voice} */
+    const v = { name, at, src: s, gain: g, short: hold > 0 }; this.live.push(v);
+    s.onended = () => { const i = this.live.indexOf(v); if (i >= 0) this.live.splice(i, 1); }; s.start(at);
+    if (hold) { g.gain.setTargetAtTime(0, at + hold, 0.06); s.stop(at + hold + 0.4); }
+  }
+  /** Lets a voice go in a few hundredths of a second, without a click. @param {Voice} v @param {number} now */
+  fade(v, now) {
+    const i = this.live.indexOf(v); if (i >= 0) this.live.splice(i, 1);
+    const t = Math.max(now, v.at); v.gain.gain.setTargetAtTime(0, t, 0.025); try { v.src.stop(t + 0.15); } catch { /* already stopped */ }
+  }
+  /** A recording of the sound, never the one used last time. @param {Name} name @returns {Recipe} */
+  take(name) {
+    if (!(name in TAKES)) return /** @type {Recipe} */ (name);
+    const takes = TAKES[/** @type {keyof typeof TAKES} */ (name)], was = this.took.get(name); let i = Math.floor(Math.random() * (was === undefined ? takes.length : takes.length - 1));
+    if (was !== undefined && i >= was) i++; this.took.set(name, i); return takes[i];
   }
 
   /** How a point at sea sounds from the camera. @param {number} x @param {number} z */
@@ -110,8 +143,18 @@ export class Sound {
     return { d, pan: clamp(dx / (cam.H * camera.aspect * 0.5), -1, 1) * 0.75, gain: 1 / (1 + (d / 700) ** 1.25), cut: 900 + 17000 * Math.exp(-d / 2600) };
   }
   /** Something happening at sea. Far things are quiet, dull and late; `floor` keeps what matters audible. @param {Name} name @param {{ x: number, z: number }} at @param {Shot & { floor?: number }} [o] */
-  at(name, at, { gain = 1, floor = 0, rate = 1, delay = 0, every } = {}) {
-    const p = this.place(at.x, at.z); this.play(name, { gain: gain * Math.max(p.gain, floor), pan: p.pan, cut: p.cut, rate: rate * (0.96 + Math.random() * 0.08), delay: delay + Math.min(0.7, p.d / 3200), space: 0.12 + 0.4 * Math.min(1, p.d / 3000), every, bus: this.rig?.world });
+  at(name, at, { gain = 1, floor = 0, rate = 1, delay = 0, every, hold } = {}) {
+    const p = this.place(at.x, at.z); this.play(name, { gain: gain * Math.max(p.gain, floor), pan: p.pan, cut: p.cut, rate: rate * (0.96 + Math.random() * 0.08), delay: delay + Math.min(0.7, p.d / 3200), space: 0.12 + 0.4 * Math.min(1, p.d / 3000), every, bus: this.rig?.world, hold });
+  }
+  /**
+   * A missile or rocket leaving. A volley is one roar: the ones after the first only crack out of
+   * their cells, or four full launches a beat apart would sound like an echo of each other.
+   * @param {GameEvent} e a `launch` event
+   */
+  launch(e) {
+    const name = e.kind === 'torpedo' ? 'tube' : e.kind === 'sam' ? 'sam' : 'launch', now = this.game.session.time, key = `${name}${e.unit}`;
+    const volley = name !== 'tube' && e.unit !== undefined && now - (this.launched.get(key) ?? -Infinity) < RIPPLE; if (e.unit !== undefined) this.launched.set(key, now);
+    this.at(name, /** @type {any} */ (e), { gain: (name === 'sam' ? 0.7 : 0.95) * (volley ? 0.75 : 1), floor: 0.1, hold: volley ? 0.45 : 0 });
   }
 
   /** @param {GameEvent} e */
@@ -124,7 +167,7 @@ export class Sound {
         else if (e.kind === 'shell') this.at('boomShell', /** @type {any} */ (e), { gain: 0.75, floor: own ? 0.25 : 0.1 }); else if (e.kind === 'air') this.at('boomAir', /** @type {any} */ (e), { gain: 0.95 * (e.size ?? 1), floor: 0.08 });
         else this.at('dirt', /** @type {any} */ (e), { gain: 0.8, floor: 0.1 }); break;
       case 'splash': if (e.land) this.at('dirt', /** @type {any} */ (e), { gain: 0.4 }); else this.at('splash', /** @type {any} */ (e), { gain: 0.55 * (e.size ?? 1) }); break;
-      case 'launch': this.at(e.kind === 'torpedo' ? 'tube' : e.kind === 'sam' ? 'sam' : 'launch', /** @type {any} */ (e), { gain: e.kind === 'sam' ? 0.7 : 0.95, floor: 0.1 }); if (e.kind === 'sam') this.heat = 22; break;
+      case 'launch': this.launch(e); if (e.kind === 'sam') this.heat = 22; break;
       case 'shell': if (e.kind === 'buoy') { this.at('thunk', /** @type {any} */ (e), { gain: 0.8, floor: 0.1 }); this.at('plop', { x: e.tx, z: e.tz }, { gain: 0.8, delay: e.T / (s.latest?.scale ?? 1) }); } else { this.at('gun', /** @type {any} */ (e), e.heavy ? { gain: 1, floor: 0.14, rate: 0.62, every: 0.15 } : { gain: 0.8, floor: 0.06 }); if (near) this.heat = Math.max(this.heat, 12); } break;
       case 'turret': this.at('turret', /** @type {any} */ (e), { gain: 0.6, floor: 0.1, every: 0.2 }); this.heat = 22; break;
       case 'decoy': this.at('fizz', /** @type {any} */ (e), { gain: 0.6, floor: 0.12 }); break;

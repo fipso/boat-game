@@ -189,6 +189,11 @@ export class World3D {
     this.camera.position.set(x + jx, Math.cos(tilt) * d, z + Math.sin(tilt) * d + jz); this.camera.lookAt(x + jx, 0, z + jz);
     this.camera.near = d * 0.35; this.camera.far = d * 1.9 + 400; this.camera.updateProjectionMatrix(); this.camera.updateMatrixWorld();
   }
+  /** Box around the sea on screen, grown by `m` metres on every side. @param {number} m */
+  seen(m) {
+    const p = [this.ground(0, 0), this.ground(this.width, 0), this.ground(0, this.height), this.ground(this.width, this.height)], xs = p.map((o) => o.x), zs = p.map((o) => o.z);
+    return { x0: Math.min(...xs) - m, x1: Math.max(...xs) + m, z0: Math.min(...zs) - m, z1: Math.max(...zs) + m };
+  }
   /** World to screen pixels. @param {number} x @param {number} y @param {number} z */
   project(x, y, z) { this.v.set(x, y, z).project(this.camera); return { x: (this.v.x * 0.5 + 0.5) * this.width, y: (-this.v.y * 0.5 + 0.5) * this.height }; }
   /** Screen pixels to sea level. @param {number} sx @param {number} sy @returns {Vec2} */
@@ -387,7 +392,7 @@ export class World3D {
     this.water.mesh.position.set(x, 0, z); this.water.mesh.scale.set(wide, 1, H * 2.6); this.shadowPlane.position.set(x, 0.25, z); this.shadowPlane.scale.set(wide, 1, H * 2.6);
     u.uT.value = this.clock; u.uH.value = H; u.uPx.value = H / (this.height * this.dpr);
     const chart = smoothstep(3.75, 4.15, lh);
-    this.islands.update(H, u.uPx.value, this.clock, chart); this.forts.group.visible = H < 9000;
+    this.islands.update(H, u.uPx.value, this.clock, chart, this.seen(40)); this.forts.group.visible = H < 9000;
     // Shadows fade out before they stop. The light keeps its flag, because dropping it would rebuild every shader mid-scroll.
     const r = this.renderer, shade = 1 - smoothstep(2700, 3400, H); this.sun.shadow.intensity = shade; r.shadowMap.autoUpdate = shade > 0; this.shadowPlane.visible = shade > 0;
     if (shade > 0) this.aimSun(x, z, H * lerp(1.2, 0.95, smoothstep(100, 500, H)));
