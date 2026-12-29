@@ -124,24 +124,37 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .mixer input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 22px; margin-top: -8px; background: linear-gradient(var(--slate-2), var(--slate)); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); } .mixer input::-moz-range-thumb { width: 12px; height: 22px; border: 0; border-radius: 0; background: var(--slate); }
 #hud .mixer .switch { width: 100%; display: flex; justify-content: space-between; align-items: center; height: 30px; margin-top: 4px; }
 
+/* goals you can look up on the chart, and the time that is left */
+#hud .orders li button { text-shadow: inherit; } #hud .orders li button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.orders li b { display: block; margin-top: 2px; font-size: 15px; } .orders li b.soon { color: #ffb3a1; }
+
 /* torpedo tag */
 .tag { position: absolute; display: none; gap: 2px; pointer-events: auto; transform: translate(20px, 12px); filter: drop-shadow(0 2px 6px rgb(3 30 48 / .4)); } #hud .tag button { height: 28px; padding: 0 11px; background: var(--plate); clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px); } #hud .tag button:hover { background: #fff; }
 
 /* paused */
-.paused { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); font-size: 15px; font-weight: 700; display: none; }
+.paused { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); font-size: 15px; font-weight: 700; text-align: center; display: none; }
+.paused div { display: flex; justify-content: center; gap: 6px; margin-top: 10px; } #hud .paused button { height: 28px; padding: 0 13px; font-size: 13px; font-weight: 400; color: var(--ink); text-shadow: none; background: var(--plate); clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); } #hud .paused button:hover { background: #fff; }
 
 /* F3: how fast it runs */
 .perf { position: fixed; left: 34px; top: 160px; z-index: 5; margin: 0; padding: 10px 14px; max-width: 46ch; white-space: pre-wrap; font: 400 12px/1.5 B612, sans-serif; font-variant-numeric: tabular-nums; color: #fff; background: rgb(4 34 54 / .82); pointer-events: none; }
 
 /* sheets: title, controls, result */
 .sheet { position: absolute; inset: 0; display: none; pointer-events: auto; } .sheet.open { display: grid; }
-.title { align-content: end; padding: 0 0 9vh 7vw; background: linear-gradient(90deg, rgb(4 44 70 / .62), rgb(4 44 70 / 0) 62%); }
+.title { grid-template-columns: 1fr auto; align-items: end; gap: 40px; padding: 40px 7vw 9vh; overflow: auto; background: linear-gradient(90deg, rgb(4 44 70 / .62), rgb(4 44 70 / 0) 62%); }
 .title h1 { margin: 0; font-size: clamp(56px, 9.5vw, 148px); line-height: .92; letter-spacing: -.045em; font-weight: 700; } .title .lead { margin: 26px 0 0; max-width: 46ch; font-size: 16px; line-height: 1.5; } .title .lead b { display: block; font-size: 19px; margin-bottom: 4px; }
+/* missions: a rack of plates, each with the fleet you get */
+.missions { filter: drop-shadow(0 6px 18px rgb(3 30 48 / .4)); text-shadow: none; } .missions > div { width: 316px; background: linear-gradient(var(--plate-hi), var(--plate) 22%, var(--plate) 80%, var(--plate-lo)); clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px); }
+#hud .missions button { position: relative; display: block; width: 100%; height: 82px; padding: 13px 18px 0; color: var(--ink); }
+.missions button + button::before { content: ''; position: absolute; left: 18px; right: 18px; top: 0; height: 2px; background: linear-gradient(var(--cut) 50%, rgb(255 255 255 / .8) 50%); }
+#hud .missions button:hover { background: rgb(255 255 255 / .45); } #hud .missions button.on { background: linear-gradient(var(--slate-2), var(--slate)); color: #fff; } .missions .on .key { color: #9fb0b9; } .missions button.on::before, .missions button.on + button::before { opacity: 0; }
+.missions .cap { font-size: 15px; } .fleet { display: flex; align-items: flex-end; gap: 14px; height: 30px; } .fleet > span { display: block; } .fleet .profile { display: block; width: 100%; overflow: visible; }
 .title .warn { margin: 18px 0 0; padding: 10px 14px; max-width: 52ch; line-height: 1.5; background: rgb(228 71 43 / .85); }
 .row { display: flex; gap: 10px; margin-top: 28px; }
 #hud .go { height: 52px; padding: 0 30px; font-size: 16px; font-weight: 700; color: var(--ink); background: linear-gradient(#fff, var(--plate)); clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); text-shadow: none; transition: transform .12s; } #hud .go:hover { transform: translateY(-2px); } #hud .go:active { transform: translateY(1px); } #hud .go.alt { background: rgb(255 255 255 / .2); color: #fff; font-weight: 400; } #hud .go:disabled { opacity: .6; transform: none; }
 .card { place-content: safe center; overflow: auto; background: rgb(4 44 70 / .42); } .card > div { width: min(760px, 92vw); padding: 34px 40px 36px; background: linear-gradient(var(--plate-hi), var(--plate)); clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px); } .card h2 { margin: 0 0 18px; font-size: 30px; letter-spacing: -.02em; } .card p { margin: 0 0 6px; font-size: 15px; line-height: 1.5; }
-.keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0 38px; } .keys div { display: grid; grid-template-columns: 122px 1fr; gap: 12px; padding: 8px 0; border-top: 1px solid var(--cut); } .keys b { font-weight: 700; } .card #go2, .card .go { background: var(--slate) !important; color: #fff !important; }
+.keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0 38px; } .keys div { display: grid; grid-template-columns: 122px 1fr; gap: 12px; padding: 8px 0; border-top: 1px solid var(--cut); } .keys b { font-weight: 700; } .card .go { background: var(--slate) !important; color: #fff !important; } #hud .card .go.alt { background: rgb(23 36 44 / .12) !important; color: var(--ink) !important; } #hud .card .go.alt:hover { background: rgb(23 36 44 / .2) !important; }
+.card ul { list-style: none; margin: 20px 0 0; padding: 0; } .card li { display: grid; grid-template-columns: 17px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--cut); font-size: 14px; } .card li svg { width: 15px; height: 15px; margin-top: 1px; fill: none; stroke: #0b7c8c; stroke-width: 2; } .card li.failed svg { stroke: var(--alarm); } .card li.open svg { stroke: var(--ink-2); }
 .load { font-size: 15px; }
+@media (max-width: 1020px) { .title { grid-template-columns: 1fr; gap: 26px; } .title h1 { font-size: 56px; } .missions > div { width: min(316px, 100%); } }
 @media (max-width: 720px) { .keys { grid-template-columns: 1fr; } .orders { width: 200px; } }
 @media (prefers-reduced-motion: reduce) { #hud * { animation: none !important; transition: none !important; } }

@@ -2,7 +2,7 @@ import { BUOY, DEPTH_STOPS, DISPLAY_SCALE, HELO, isFort, LIGHT_TORPEDO, THERMAL_
 import { bearing, clamp, dist, headingTo, lerp, smoothstep, TAU } from '../shared/math.js';
 import { RadarCache } from './radar.js';
 import { outline } from './view/models.js';
-/** @import { ContactView, FortClass, UnitClass, UnitView, Vec2, WeaponView } from '../shared/types.js' */
+/** @import { ContactView, FortClass, UnitClass, UnitView, Vec2, WeaponView, Zone } from '../shared/types.js' */
 /** @import { Game } from './game.js' */
 
 const WHITE = '#ffffff', RED = '#ff7a5c', FRAME = 13;
@@ -46,7 +46,18 @@ export class Overlay {
   /** @param {number} x @param {number} y @param {number} z */
   at(x, y, z) { return this.game.view.project(x, y, z); }
   /** Starts a path through points on the sea. The next `stroke` draws only what of it is on screen. @param {Vec2[]} pts @param {number} [y] */
-  trace(pts, y = 0) { const c = this.c, s = pts.map((p) => this.at(p.x, y, p.z)); c.beginPath(); s.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); this.line = s; }
+  trace(pts, y = 0) {
+    const c = this.c, v = this.game.view, near = v.reach * 0.05;
+    /** @type {{ x: number, y: number }[]} */
+    const s = [];
+    // Lines are cut where they pass behind the camera, or they would run at a wrong angle. The cut is far below the screen.
+    pts.forEach((p, i) => {
+      const a = v.ahead(p.z), q = pts[i - 1], b = q ? v.ahead(q.z) : a;
+      if (q && a < near !== b < near) { const k = (near - b) / (a - b); s.push(this.at(q.x + (p.x - q.x) * k, y, q.z + (p.z - q.z) * k)); }
+      if (a >= near) s.push(this.at(p.x, y, p.z));
+    });
+    c.beginPath(); s.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); this.line = s;
+  }
   /**
    * Swaps the path for the pieces of a line that cross the screen. Zoomed in, a course or a range ring
    * runs for hundreds of thousands of pixels, and dashing all of it costs whole frames.
@@ -95,6 +106,7 @@ export class Overlay {
     this.frame();
     if (g.menu) return;
     this.radar(); this.pings(dt);
+    for (const z of this.zones()) this.zone(z);
     for (const f of g.session.forts) this.fort(f, f.cls, WHITE, f.name, f.hp, g.mouse.over && g.fortAt(g.mouse.x, g.mouse.y) === f, f.left === null ? UNITS[f.cls].label : `${UNITS[f.cls].label}, ${f.left} ${UNITS[f.cls].sams ? 'rockets' : 'torpedoes'} left`);
     for (const w of g.session.weapons) this.weapon(w);
     for (const u of g.units) { this.course(u); if (u.tow) this.cable(u, u.tow.out); }
@@ -139,6 +151,22 @@ export class Overlay {
     for (const r of rims) { this.trace(r); this.stroke(color, 1, foe ? 0.6 : 0.4); }
     const s = this.at(from.x, 0, from.z - range); this.text(`${foe ? 'Its radar' : 'Radar'} ${km(range)} km`, s.x, s.y - 6, { align: 'center', size: 11, alpha: 0.7, color });
     c.restore();
+  }
+
+  /** Places the open goals are about. @returns {Zone[]} */
+  zones() { return (this.game.session.latest?.objectives ?? []).flatMap((o) => (o.zone && o.state === 'open' ? [o.zone] : [])); }
+  /** Corner marks around a place to reach. One the enemy must not reach is red, with the course they are expected on. @param {Zone} z */
+  zone(z) {
+    const c = this.c, color = z.foe ? RED : WHITE, s = this.at(z.x, 0, z.z), r = Math.abs(this.at(z.x + z.r, 0, z.z).x - s.x), lane = z.lane;
+    if (lane) {
+      this.trace(lane); this.stroke(color, 1.25, 0.55, [10, 8]);
+      for (let i = 1; i < lane.length; i++) { const a = lane[i - 1], b = lane[i], p = this.at((a.x + b.x) / 2, 0, (a.z + b.z) / 2); this.dart(p, headingTo(a, b), color, false); }
+      const p = this.at(lane[0].x, 0, lane[0].z); this.text('Expected course', p.x, p.y - 12, { align: 'center', size: 11, alpha: 0.85, color });
+    }
+    this.ring(z.x, z.z, z.r); this.stroke(color, 1.4, 0.9, [3, 5]); c.beginPath();
+    for (let i = 0; i < 4; i++) { const a = (i + 0.5) * (TAU / 4); c.moveTo(s.x + Math.cos(a) * r, s.y + Math.sin(a) * r); c.lineTo(s.x + Math.cos(a) * (r + 9), s.y + Math.sin(a) * (r + 9)); } this.stroke(color, 1.6, 0.9);
+    // Harbours lie at the edge of the map with land behind them, so the name goes on the side of the open sea.
+    const side = z.x > 0 ? -1 : 1; this.text(z.name, s.x + side * (r + 14), s.y + 4, { align: side > 0 ? 'left' : 'right', bold: true, color });
   }
 
   /** Own pings and those of ships in sight spread as a ring. Any other is a bearing from everyone who heard it. @param {number} dt */
@@ -403,10 +431,11 @@ export class Overlay {
     /** @param {number} x @param {number} z @param {string} label @param {string} color */
     const mark = (x, z, label, color) => {
       const s = this.at(x, 0, z); if (this.inside(s)) return;
-      const a = Math.atan2(s.y - h / 2, s.x - w / 2), k = Math.min(Math.abs((w / 2 - m) / Math.cos(a)), Math.abs((h / 2 - m) / Math.sin(a))), p = { x: w / 2 + Math.cos(a) * k, y: h / 2 + Math.sin(a) * k };
+      const a = Math.atan2(s.y - h / 2, s.x - w / 2), k = Math.min(Math.abs((w / 2 - m) / Math.cos(a)), Math.abs((h / 2 - (Math.sin(a) > 0 ? g.panel + 18 : m)) / Math.sin(a))), p = { x: w / 2 + Math.cos(a) * k, y: h / 2 + Math.sin(a) * k };
       this.dart(p, a, color, false); const right = Math.cos(a) > 0; this.text(label, p.x + (right ? -12 : 12), p.y + 4, { align: right ? 'right' : 'left', size: 11, color });
     };
     for (const u of g.units) mark(u.x, u.z, u.name, WHITE);
+    for (const z of this.zones()) mark(z.x, z.z, z.name, z.foe ? RED : WHITE);
     for (const o of g.session.weapons) if (o.kind === 'helo') mark(o.x, o.z, 'Helicopter', o.own ? WHITE : RED); else if (!o.own && (o.kind === 'torpedo' || o.kind === 'missile')) mark(o.x, o.z, o.kind === 'torpedo' ? 'Torpedo' : 'Missile', RED);
   }
 }

@@ -1,5 +1,7 @@
 import { createTerrain } from '../shared/terrain.js';
+import { dist } from '../shared/math.js';
 import { Sound } from './audio/sound.js';
+import { chosen, setSail } from './campaign.js';
 import { Game } from './game.js';
 import { Hud } from './hud/hud.js';
 import { bindInput } from './input.js';
@@ -8,14 +10,14 @@ import { localTransport, Session, socketTransport } from './net.js';
 import { Overlay } from './overlay.js';
 import { World3D } from './view/world3d.js';
 
-const GRAIN = 0.15, CAMPAIGN = 'clear-water';
+const GRAIN = 0.15;
 /** @template {HTMLElement} T @param {string} id @returns {T} */
 const byId = (id) => /** @type {T} */ (document.getElementById(id));
 
 /** `?room=name` joins an online match on the game server; without it the campaign runs in this tab. */
 async function connect() {
   const room = new URLSearchParams(location.search).get('room');
-  if (!room) return localTransport(CAMPAIGN);
+  if (!room) return localTransport(chosen());
   return socketTransport(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?room=${encodeURIComponent(room)}`, () => { byId('hud').innerHTML = '<div class="sheet card open"><div><h2>Connection lost</h2><p>The game server stopped answering. Reload to join again.</p></div></div>'; });
 }
 
@@ -31,10 +33,11 @@ async function boot() {
   addEventListener('resize', fit); fit();
   if (meter.software) hud.warn('This browser is drawing without your graphics card, so the game will be slow. Turn on graphics acceleration in the browser settings, then check chrome://gpu.');
 
-  const group = session.latest?.units ?? [], mid = { x: group.reduce((a, u) => a + u.x, 0) / group.length, z: group.reduce((a, u) => a + u.z, 0) / group.length };
+  // Vessels that start far apart don't fit the title picture together, so it shows the first and whoever is near.
+  const group = (session.latest?.units ?? []).filter((u, _, all) => dist(u, all[0]) < 500), mid = { x: group.reduce((a, u) => a + u.x, 0) / group.length, z: group.reduce((a, u) => a + u.z, 0) / group.length };
   view.cam = { x: mid.x - 190, z: mid.z - 190, H: 1150 }; view.goal = { ...view.cam };
   session.pause(true);
-  hud.open(welcome.mission, () => { game.menu = false; session.pause(false); game.select([group[0].id]); view.lookAt(mid.x + 90, mid.z + 40, 900); });
+  hud.open(welcome.mission, () => { game.menu = false; session.pause(false); game.select([group[0].id]); view.lookAt(mid.x + 90, mid.z + 40, 900); }, welcome.canPause && setSail(welcome.mission.id));
 
   let last = performance.now();
   /** @param {number} now */

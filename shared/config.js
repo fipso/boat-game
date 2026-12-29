@@ -61,6 +61,11 @@ export const UNITS = {
     noise: 0.5, sonar: 3600, radar: 0, maxDepth: 260, tubes: 4, torpedoes: 10, missiles: 0, volley: 0, missileRange: 0, sams: 0, turrets: [], gun: 0, buoys: 0,
     crew: { attack: 1, sonar: 0, dodge: 1, follow: 1, helo: 0 },
   },
+  freighter: {
+    label: 'Freighter', role: 'Supplies', sub: false, length: 172, beam: 26, hp: 100, knots: 20, accel: 0.6, turnRadius: 300,
+    noise: 1.4, sonar: 0, radar: 0, maxDepth: 0, tubes: 0, torpedoes: 0, missiles: 0, volley: 0, missileRange: 0, sams: 0, turrets: [], gun: 0, buoys: 0,
+    crew: { attack: 0, sonar: 0, dodge: 0, follow: 0, helo: 0 },
+  },
   flak: camp({ label: 'Anti-air guns', role: 'Close air defence', hp: 90, radar: 4200, turrets: [[21, -17, 0.3], [21, 17, 0.3], [-13, -21, 0.3], [-13, 21, 0.3]], reach: 1000 }),
   samSite: camp({ label: 'SAM site', role: 'Area air defence', hp: 90, radar: 6200, sams: 12, reach: 3800 }),
   battery: camp({ label: 'Artillery battery', role: 'Coastal guns', hp: 120, radar: 4600, gun: 3600, shell: ARTILLERY, reach: 3600 }),

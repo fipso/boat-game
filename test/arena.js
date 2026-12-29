@@ -15,7 +15,7 @@ export function shore(i) { const t = createTerrain({ ...SEA, islands: [i] }), p 
 /** Open sea, with islands and forts only where asked for. @param {Spawn[]} blue @param {Spawn[]} red @param {number} [seed] @param {{ islands?: { x: number, z: number, r: number }[], forts?: Mission['forts'] }} [land] @returns {World} */
 export function arena(blue, red, seed = 3, { islands, forts } = {}) {
   /** @type {Mission} */
-  const m = { id: 't', title: 't', brief: '', map: { ...SEA, islands }, units: { blue, red }, forts, goals: { blue: [], red: [] } };
+  const m = { id: 't', title: 't', brief: '', ends: { win: { title: '', text: '' }, lose: { title: '', text: '' } }, map: { ...SEA, islands }, units: { blue, red }, forts, goals: { blue: [], red: [] } };
   const w = new World(m, seed); w.auto.red = false;
   return w;
 }

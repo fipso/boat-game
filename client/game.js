@@ -41,6 +41,8 @@ export class Game {
     /** Active sonar on screen. `ears` are the listeners that only know roughly where it came from. @type {{ x: number, z: number, r: number, ears?: Vec2[], t: number }[]} */
     this.pings = [];
     this.menu = true;
+    /** Screen height the control panel covers, in pixels. */
+    this.panel = 0;
   }
 
   get units() { return this.session.units; }

@@ -6,6 +6,10 @@ export const clearWater = {
   id: 'clear-water',
   title: 'Clear Water',
   brief: 'Two missile corvettes and a diesel submarine have closed the strait east of the Halcyon Islands. Find them and sink them. Your SAM site at Halcyon Point covers you on the way out. A shore battery south of the strait covers them.',
+  ends: {
+    win: { title: 'The strait is open', text: 'Every hostile vessel is down.' },
+    lose: { title: 'Your group is lost', text: 'The strait stays closed. Slower speeds are quieter, and buoys find submarines before they find you.' },
+  },
   map: {
     seed: 4107, size: 24000, groups: 11,
     clear: [{ x: -7400, z: 3600, r: 700 }, { x: 4600, z: -2600, r: 900 }, { x: -1200, z: 900, r: 1100 }],

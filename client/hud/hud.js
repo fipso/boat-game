@@ -1,9 +1,11 @@
 import { CREW, KNOT, km, MISSILE, PING, SPEED_LEVELS, TOW, UNITS } from '../../shared/config.js';
 import { bearing, clamp } from '../../shared/math.js';
+import { after, campaign, open, victories, win } from '../campaign.js';
 import { SORTIE } from '../overlay.js';
 import { helicopter, profile } from './profiles.js';
 import './hud.css';
-/** @import { GameEvent, Objective, Posture, Station, TorpedoMode, UnitClass, UnitView } from '../../shared/types.js' */
+/** @import { GameEvent, Objective, Posture, Station, TorpedoMode, UnitClass, UnitView, Welcome } from '../../shared/types.js' */
+/** @import { Mission } from '../../server/missions/index.js' */
 /** @import { Arm, Game } from '../game.js' */
 /** @import { Sound } from '../audio/sound.js' */
 
@@ -68,7 +70,7 @@ export class Hud {
     this.log = el('<div class="log up glass" role="log" aria-live="polite"></div>');
     this.clock = el(`<div class="clock"><b>00:00</b><div class="rate"><button data-rate="0" aria-label="Pause">${ICON.pause}</button><button data-rate="1">1×</button><button data-rate="2">2×</button><button data-rate="4">4×</button></div><button class="speaker" data-sound aria-label="Sound" aria-expanded="false">${ICON.sound}</button></div>`);
     this.mixer = el(`<div class="mixer" role="group" aria-label="Sound"><div>${[['music', 'Music'], ['effects', 'Effects']].map(([k, n]) => `<label><span>${n}</span><input type="range" min="0" max="100" step="1" data-mix="${k}"><output class="num"></output></label>`).join('')}<button class="switch" data-mute role="switch"><span>Sound <span class="key">M</span></span><i class="rocker"></i></button></div></div>`);
-    this.pausedNote = el('<div class="paused glass">Paused. You can still give orders.</div>');
+    this.pausedNote = el('<div class="paused glass">Paused. You can still give orders.<div><button data-restart>Start over</button><button data-missions>All missions</button></div></div>');
     this.tag = el('<div class="tag"><button data-wake="0">Wake now</button><button data-wake="60">Wake in 60 s</button></div>');
     this.help = el(`<div class="sheet card" role="dialog" aria-label="Controls"><div><h2>Controls</h2><div class="keys">${[
       ['Left click', 'Select a vessel. Shift adds more.'], ['Right click', 'Sail there. Hold and drag to set the final heading.'],
@@ -81,8 +83,8 @@ export class Hud {
       ['A, S, D, G', 'Let the crew attack, listen, dodge or follow.'], ['Right click your own', 'The selected vessels follow it.'],
       ['1, 2, 3, 4', 'Pick a vessel, or all of them.'], ['Islands', 'Block radar and sound. Radar can\'t see the hatched sea.'], ['Point at an enemy', 'Zoomed out, shows where its radar is blind.'], ['Space, H, M', 'Pause, this list, sound on or off.'],
     ].map(([a, b]) => `<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><div class="row"><button class="go">Close</button></div></div></div>`);
-    this.title = el(`<div class="sheet title glass open"><h1>Boat<br>Game</h1><p class="lead"><b></b><span></span></p><div class="row"><button class="go" data-start>Set sail</button><button class="go alt" data-help>Controls</button></div></div>`);
-    this.end = el('<div class="sheet card" role="dialog"><div><h2></h2><p data-a></p><p data-b></p><div class="row"><button class="go" data-again>Play again</button></div></div></div>');
+    this.title = el(`<div class="sheet title glass open"><div><h1>Boat<br>Game</h1><p class="lead"><b></b><span></span></p><div class="row"><button class="go" data-start>Set sail</button><button class="go alt" data-help>Controls</button></div></div></div>`);
+    this.end = el('<div class="sheet card" role="dialog"><div><h2></h2><p data-a></p><p data-b></p><ul></ul><div class="row"><button class="go" data-next></button><button class="go" data-again>Play again</button><button class="go alt" data-missions>All missions</button></div></div></div>');
     root.append(this.orders, this.log, this.clock, this.pausedNote, this.mixer, this.tag, this.console, this.title, this.end, this.help);
     this.setVisible(false);
 
@@ -123,7 +125,12 @@ export class Hud {
     this.showMix();
     $(this.help, '.go').addEventListener('click', () => this.toggleHelp());
     $(this.title, '[data-help]').addEventListener('click', () => this.toggleHelp());
-    $(this.end, '[data-again]').addEventListener('click', () => location.reload());
+    root.addEventListener('click', (e) => {
+      const d = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button'))?.dataset, w = this.game.session.welcome; if (!d || !w) return;
+      if (d.look !== undefined) { const z = this.game.session.latest?.objectives[Number(d.look)]?.zone; if (z) this.game.view.lookAt(z.x, z.z, Math.max(this.game.view.goal.H, 4500)); }
+      else if (d.again !== undefined || d.restart !== undefined) { if (w.canPause) open(w.mission.id, true); else location.reload(); }
+      else if (d.missions !== undefined) open(w.mission.id, false); else if (d.next) open(d.next, true);
+    });
   }
 
   /** @param {boolean} on */
@@ -137,15 +144,23 @@ export class Hud {
   }
   togglePause() { const s = this.game.session.latest; if (s && this.game.session.welcome?.canPause) this.game.session.pause(!s.paused); }
   /** Fits the console on narrow screens. */
-  resize() { const w = $(this.console, '.plate').scrollWidth || 1180; document.documentElement.style.setProperty('--s', String(Math.min(1, (innerWidth - 24) / w))); }
+  resize() { const w = $(this.console, '.plate').scrollWidth || 1180, s = Math.min(1, (innerWidth - 24) / w); document.documentElement.style.setProperty('--s', String(s)); this.game.panel = 138 * s; }
 
   /** A line on the title card. @param {string} words */
   warn(words) { const p = el('<p class="warn"></p>'); p.textContent = words; $(this.title, '.lead').after(p); }
-  /** @param {{ title: string, brief: string }} mission @param {() => void} start */
-  open(mission, start) {
-    text($(this.title, '.lead b'), mission.title); text($(this.title, '.lead span'), mission.brief); text($(this.orders, 'h1'), mission.title);
-    $(this.title, '[data-start]').addEventListener('click', () => { this.title.classList.remove('open'); this.setVisible(true); start(); this.refresh(); this.resize(); }, { once: true });
-    if (!this.game.session.welcome?.canPause) $(this.clock, '.rate').remove();
+  /** @param {Welcome['mission']} mission @param {() => void} start @param {boolean} now skips the title screen */
+  open(mission, start, now) {
+    const solo = this.game.session.welcome?.canPause, sail = () => { this.title.classList.remove('open'); this.setVisible(true); start(); this.refresh(); this.resize(); };
+    let pick = mission.id; const show = (/** @type {{ title: string, brief: string }} */ m) => { text($(this.title, '.lead b'), m.title); text($(this.title, '.lead span'), m.brief); };
+    show(mission); text($(this.orders, 'h1'), mission.title);
+    $(this.title, '[data-start]').addEventListener('click', () => { if (pick === mission.id) sail(); else open(pick, true); });
+    if (!solo) { $(this.clock, '.rate').remove(); $(this.end, '[data-missions]').remove(); return; }
+    if (now) return sail();
+    const list = chart(campaign, pick); this.title.append(list);
+    list.addEventListener('click', (e) => {
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')), m = campaign.find((o) => o.id === b?.dataset.mission); if (!b || !m) return; pick = m.id; show(m);
+      for (const o of list.querySelectorAll('button')) { flag(o, 'on', o === b); o.ariaPressed = String(o === b); }
+    });
   }
 
   /** @param {GameEvent} e */
@@ -175,7 +190,7 @@ export class Hud {
     const t = Math.floor(s.time); text($(this.clock, 'b'), `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`);
     for (const b of /** @type {NodeListOf<HTMLElement>} */ (this.clock.querySelectorAll('[data-rate]'))) flag(b, 'on', s.paused ? b.dataset.rate === '0' : Number(b.dataset.rate) === s.scale);
     this.pausedNote.style.display = s.paused && !this.end.classList.contains('open') ? 'block' : 'none';
-    if (s.result && !this.end.classList.contains('open')) this.finish(s.result, s.time, s.units);
+    if (s.result && !this.end.classList.contains('open')) this.finish(s.result, s.time, s.units, s.objectives);
   }
 
   /** Tells what a crew station or the missiles do, on a plate above them. @param {Element | null} key */
@@ -210,7 +225,7 @@ export class Hud {
   /** @param {{ id: number, cls: UnitClass, el: HTMLElement }} b @param {UnitView | undefined} u */
   bay(b, u) {
     flag(b.el, 'on', this.game.selected.includes(b.id)); flag(b.el, 'lost', !u); flag(b.el, 'hurt', !!u && u.hp < 0.995); /** @type {HTMLButtonElement} */ ($(b.el, '.pick')).disabled = !u;
-    for (const k of /** @type {NodeListOf<HTMLButtonElement>} */ (b.el.querySelectorAll('[data-crew]'))) { const id = /** @type {Station} */ (k.dataset.crew), on = !!u?.crew[id].on; flag(k, 'on', on); flag(k, 'none', !u?.crew[id].level); flag(k, 'busy', id === 'dodge' && !!u?.dodging); if (k.ariaPressed !== String(on)) k.ariaPressed = String(on); k.disabled = !u; }
+    for (const k of /** @type {NodeListOf<HTMLButtonElement>} */ (b.el.querySelectorAll('[data-crew]'))) { const id = /** @type {Station} */ (k.dataset.crew), on = !!u?.crew[id].on; flag(k, 'on', on); flag(k, 'none', !u?.crew[id].level || (id === 'follow' && this.bays.length < 2)); flag(k, 'busy', id === 'dodge' && !!u?.dodging); if (k.ariaPressed !== String(on)) k.ariaPressed = String(on); k.disabled = !u; }
     $(b.el, '[data-hp]').setAttribute('width', String(Math.round((u?.hp ?? 0) * 160)));
     text($(b.el, '[data-kn]'), u ? `${Math.round(u.v / KNOT)} kn` : ''); text($(b.el, '[data-info]'), !u ? 'Lost' : u.dodging ? 'Dodging' : UNITS[u.cls].sub ? (u.depth < 2 ? 'Surfaced' : `−${Math.round(u.depth)} m`) : u.gunAt ? 'Firing' : u.hp < 0.995 ? `Hull ${Math.round(u.hp * 100)}%` : u.leader !== null ? `With ${this.bays.find((o) => o.id === u.leader)?.name}` : 'Hull intact');
   }
@@ -275,13 +290,30 @@ export class Hud {
   }
 
   /** @param {Objective[]} list */
-  goals(list) { const k = JSON.stringify(list); if (k === this.goalKey) return; this.goalKey = k; $(this.orders, 'ul').innerHTML = list.map((o) => `<li class="${o.state}">${ICON[o.state]}<span>${o.text}</span></li>`).join(''); }
+  goals(list) {
+    const k = JSON.stringify(list.map((o) => [o.text, o.state]));
+    if (k !== this.goalKey) { this.goalKey = k; $(this.orders, 'ul').innerHTML = list.map((o, i) => `<li class="${o.state}">${ICON[o.state]}<span>${o.zone ? `<button data-look="${i}">${o.text}</button>` : o.text}${o.left === undefined ? '' : `<b class="num" data-left="${i}"></b>`}</span></li>`).join(''); }
+    for (const b of /** @type {NodeListOf<HTMLElement>} */ (this.orders.querySelectorAll('[data-left]'))) { const n = list[Number(b.dataset.left)].left ?? 0; text(b, `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')} left`); flag(b, 'soon', n < 180); }
+  }
 
-  /** @param {'win' | 'lose'} result @param {number} time @param {UnitView[]} units */
-  finish(result, time, units) {
-    const n = units.length; text($(this.end, 'h2'), result === 'win' ? 'The strait is open' : 'Your group is lost');
-    text($(this.end, '[data-a]'), result === 'win' ? `Every hostile vessel is down after ${Math.round(time / 60)} minutes.` : `The hostile group held out for ${Math.round(time / 60)} minutes.`);
-    text($(this.end, '[data-b]'), result === 'win' ? (n === 3 ? 'All three of your vessels are coming home.' : `${n} of your 3 vessels ${n === 1 ? 'is' : 'are'} coming home.`) : 'Slower speeds are quieter, and buoys find submarines before they find you.');
+  /** @param {'win' | 'lose'} result @param {number} time @param {UnitView[]} units @param {Objective[]} goals */
+  finish(result, time, units, goals) {
+    const m = this.game.session.welcome?.mission; if (!m) return;
+    const n = units.length, all = this.bays.length, min = Math.max(1, Math.round(time / 60)), solo = this.game.session.welcome?.canPause, next = solo && result === 'win' ? after(m.id) : undefined;
+    if (solo && result === 'win') win(m.id, time);
+    text($(this.end, 'h2'), m.ends[result].title); text($(this.end, '[data-a]'), m.ends[result].text);
+    const home = !n ? '' : all === 1 ? `${units[0].name} is coming home.` : n === all ? `${all === 2 ? 'Both' : `All ${all}`} vessels are coming home.` : `${n} of ${all} vessels ${n === 1 ? 'is' : 'are'} coming home.`;
+    text($(this.end, '[data-b]'), result === 'win' ? `It took ${min} minute${min > 1 ? 's' : ''}. ${home}` : `You held out for ${min} minute${min > 1 ? 's' : ''}.`);
+    $(this.end, 'ul').innerHTML = goals.map((o) => `<li class="${o.state}">${ICON[o.state]}<span>${o.text}</span></li>`).join('');
+    const go = /** @type {HTMLElement} */ ($(this.end, '[data-next]')); if (next) { go.dataset.next = next.id; text(go, `Next: ${next.title}`); } else go.remove();
+    const again = $(this.end, '[data-again]'); flag(again, 'alt', !!next); text(again, result === 'win' ? 'Play again' : 'Try again');
     this.end.classList.add('open');
   }
+}
+
+/** The campaign on the title screen. Every mission shows the vessels you get, all drawn to the same scale. @param {Mission[]} missions @param {string} pick */
+function chart(missions, pick) {
+  const won = victories();
+  return el(`<div class="missions" role="group" aria-label="Missions"><div>${missions.map((m, i) => `<button data-mission="${m.id}" class="${m.id === pick ? 'on' : ''}" aria-pressed="${m.id === pick}"><span class="cap"><span>${m.title}</span><span class="key">${won[m.id] ? `Won in ${won[m.id]} min` : i + 1}</span></span>
+    <span class="fleet">${m.units.blue.map((u, k) => `<span style="width:${Math.round(UNITS[u.cls].length * 0.56)}px" title="${UNITS[u.cls].label}">${profile(u.cls, `${m.id}${k}`)}</span>`).join('')}</span></button>`).join('')}</div></div>`);
 }

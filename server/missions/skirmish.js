@@ -16,6 +16,7 @@ export const skirmish = {
   id: 'skirmish',
   title: 'Skirmish',
   brief: 'Two equal groups, one island chain between them.',
+  ends: { win: { title: 'The sea is yours', text: 'Every hostile vessel is down.' }, lose: { title: 'Your group is lost', text: 'The hostile group holds the islands.' } },
   map: { seed: 91, size: 16000, groups: 7, clear: [{ x: -5600, z: 0, r: 900 }, { x: 5600, z: 0, r: 900 }] },
   units: { blue: group(1, ['Meridian', 'Kestrel', 'Halibut']), red: group(-1, ['Solstice', 'Osprey', 'Marlin']) },
   goals: { blue: duel('blue', 'red'), red: duel('red', 'blue') },

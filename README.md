@@ -16,7 +16,7 @@ A top-down naval strategy game for the browser. You command a small group of war
 - **Sensors decide fights.** Radar, sonar, buoys and lookouts each see different things. A contact you only hear is an ellipse on the chart, not a ship. An active ping finds submarines, but it also tells everyone in earshot roughly where you are.
 - **Steer your weapons.** Bend a torpedo's path, let it search in a pattern, or leave it asleep on the seabed until a ship comes by. Missiles go out in volleys to get through air defence.
 - **Crews take over.** Vessels can attack, listen for submarines, dodge torpedoes and keep formation by themselves, so you can think about the bigger picture.
-- **Alone or against a friend.** There is a mission against the computer and a skirmish for two players over the network.
+- **Alone or against a friend.** There is a campaign of five missions against the computer, each with different ships, and a skirmish for two players over the network.
 
 It is made with three.js and plain JavaScript with JSDoc types. The islands, ships and sounds are all made in code, there are no model or audio files.
 
@@ -26,7 +26,7 @@ You need [Node.js](https://nodejs.org). It is tested with version 24.
 
 ```sh
 npm install
-npm run dev        # campaign at http://localhost:5173
+npm run dev        # campaign at http://localhost:5173, one mission with ?mission=stone-teeth
 ```
 
 Online match, two players:
@@ -73,12 +73,32 @@ npm test           # simulation and server tests
 - `client/audio/` makes all sound in the browser, there are no audio files. `bank.js` has one recipe per sound, `score.js` is the music as data, `music.js` plays it and `sound.js` listens to the game. `POLY` in `sound.js` caps how many copies of one sound ring at once, and a missile volley is one roar with short cracks for the missiles after the first.
 - `shared/` is what both sides must agree on: unit specs, terrain from a seed, courses, message types.
 - `server/forts.js` runs the camps on islands, `client/view/forts.js` builds them.
-- `server/missions/` has one file per mission.
+- `server/missions/` has one file per mission, `client/campaign.js` remembers which are won and goes from one to the next.
 - `docs/design/` has the concept frames. They come from an image generator and don't show the game.
 
 Distances are drawn at 10:1. One world metre reads as ten metres on the chart; ships keep their real size. Numbers to tune are in `shared/config.js`.
 
 Crew stations have levels. `CREW` in `shared/config.js` says what each level can do, `crew` in a vessel's spec is where it starts, and `crew` on a mission's spawn overrides that for one vessel, which is where upgrades plug in.
+
+## Missions
+
+`campaign` in `server/missions/index.js` is the order. Every mission gives the player a different set of ships:
+
+| | Mission | Ships | Goal |
+|---|---|---|---|
+| 1 | Loose Lines | corvette | sink one corvette among small islands |
+| 2 | Clear Water | destroyer, frigate, attack submarine | sink two corvettes and a submarine |
+| 3 | Stone Teeth | three corvettes | destroy the SAM site and both batteries |
+| 4 | Short Supply | attack submarine, diesel submarine | let no more than one of four freighters reach port |
+| 5 | Long Way Home | damaged frigate, attack submarine | bring the frigate into port within 30 minutes |
+
+A mission file says where everybody starts, what each side has to do and what the end screen reads. The options are described at the top of `index.js`:
+
+- A vessel can start with `hull` (damage), `stock` (what is on board) and `radar` (on or off).
+- `patrol`, `route` and `escort` tell the computer what to do with a vessel while there is no fight. Freighters sail their `route` once, and whoever has `escort` guards them and runs down the track of a torpedo.
+- Goals come from `goals.js`: `sink`, `bring`, `intercept`, `keepAll` and `unhurt`. A goal that is not optional loses the mission when it fails. A `zone` is drawn on the chart, and a `limit` is shown as a countdown.
+
+`npm test` checks that every start, route and harbour is in deep enough water and that no mission is decided before it starts.
 
 ## Camps on islands
 
@@ -91,7 +111,7 @@ forts: {
 },
 ```
 
-They act on their own and take no orders. A camp needs about 45 m of fairly level, dry ground around it and an open view to sea; a torpedo battery also has to be near the water. `npm test` checks the ground and the view for every mission. Their reach and strength are in `UNITS` in `shared/config.js`.
+They act on their own and take no orders. A camp needs about 45 m of fairly level, dry ground around it and an open view to sea; a torpedo battery also has to be near the water. A missile goes for the camp it was sent to, even when another one is closer. `npm test` checks the ground and the view for every mission. Their reach and strength are in `UNITS` in `shared/config.js`.
 
 ---
 

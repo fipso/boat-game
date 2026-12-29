@@ -261,11 +261,13 @@ function missile(w, m, dt) {
   m.left -= MISSILE.speed * dt;
   if (m.left <= 0) { m.dead = true; w.show({ type: 'splash', x: m.x, z: m.z, size: 0.6 }, m.side); return; }
   const run = m.full - m.left;
-  if (m.contact) { const c = [...w.contacts[m.side].values()].find((o) => o.id === m.contact); if (c) m.land = c.domain === 'land'; if (c && c.err < 900) m.goal = { x: c.x, z: c.z }; }
+  /** A camp cannot move, so the missile goes for the one it was sent to and not for its neighbour. @type {Unit | null} */
+  let camp = null;
+  if (m.contact) { const c = [...w.contacts[m.side].values()].find((o) => o.id === m.contact); if (c) { m.land = c.domain === 'land'; if (m.land) camp = c.unit; if (c.err < 900) m.goal = { x: c.x, z: c.z }; } }
   /** @type {Unit | null} */
   let prey = null; let bd = MISSILE.seeker;
   if (dist(m, m.goal) < 1500 || m.state === 'home') for (const e of w.units) {
-    if (e.side === m.side || e.depth > 3 || (m.land ?? !!e.spec.land) !== !!e.spec.land) continue;
+    if (e.side === m.side || e.depth > 3 || (m.land ?? !!e.spec.land) !== !!e.spec.land || (camp && e !== camp)) continue;
     const d = dist(e, m); if (d < bd && Math.abs(angleDiff(m.h, headingTo(m, e))) < MISSILE.cone) { bd = d; prey = e; }
   }
   if (prey) { m.state = 'home'; turnTo(m, headingTo(m, prey), MISSILE.turn * 1.6 * dt); }
@@ -314,7 +316,7 @@ function defend(w, u) {
     if (o.side === u.side || o.dead) continue;
     const d = dist(o, u);
     if (o.kind === 'missile' && d < (u.radar ? reach : 1300) && d < nd && !(d > 500 && w.weapons.filter((q) => q.kind === 'sam' && q.target === o).length >= (d < 1400 ? 2 : 1)) && !hidden(w, u, o, o.y)) { near = o; nd = d; }
-    if (o.kind === 'torpedo' && !s.land && d < 1000 && o.state === 'home') fish = true;
+    if (o.kind === 'torpedo' && s.sonar > 0 && !s.land && d < 1000 && o.state === 'home') fish = true; // nobody listens on a merchant
   }
   // Helicopters come after missiles, and a site only fires at those within the reach it is drawn with.
   if (!near && s.sams) for (const o of w.weapons) {

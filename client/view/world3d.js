@@ -202,6 +202,10 @@ export class World3D {
     this.v.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse); this.v.z = Math.min(this.v.z, -1); this.v.applyMatrix4(this.camera.projectionMatrix);
     return { x: (this.v.x * 0.5 + 0.5) * this.width, y: (-this.v.y * 0.5 + 0.5) * this.height };
   }
+  /** How far in front of the camera a place on the sea lies. The view leans north, so this turns negative far to the south. @param {number} z */
+  ahead(z) { return this.reach + (this.cam.z - z) * Math.sin(this.tilt(this.cam.H)); }
+  /** Distance from the camera to the middle of the screen. */
+  get reach() { return this.cam.H / 2 / Math.tan((FOV * Math.PI) / 360); }
   /** Screen pixels to sea level. @param {number} sx @param {number} sy @returns {Vec2} */
   ground(sx, sy) {
     this.v.set((sx / this.width) * 2 - 1, 1 - (sy / this.height) * 2, 0.5).unproject(this.camera).sub(this.camera.position);

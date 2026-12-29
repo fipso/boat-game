@@ -54,7 +54,7 @@ import { dropBuoy, fireGun, fireTorpedo, orderSalvo, steerTorpedo, stepWeapons, 
  * @property {import('./crew.js').Dodge | null} dodge  Set while the crew steers clear of a torpedo.
  * @property {import('./helo.js').Hangar | null} helo
  * @property {{ on: boolean, out: number, depth: number } | null} tow  Towed sonar: the order, how much of the cable is out and how deep the end hangs.
- * @property {import('./ai.js').Brain | null} ai
+ * @property {import('./ai.js').Brain | null} ai  Null for forts.
  */
 
 /** @param {Side} s @returns {Side} */
@@ -80,23 +80,27 @@ export class World {
     this.shells = [];
     /** @type {Record<Side, Map<number, Contact>>} */
     this.contacts = { blue: new Map(), red: new Map() };
+    /** Vessels and forts that are gone for good, and merchants that got through. @type {Unit[]} */
+    this.sunk = [];
+    /** @type {Unit[]} */
+    this.arrived = [];
     /** @type {Record<Side, GameEvent[]>} */
     this.outbox = { blue: [], red: [] };
     /** Sides steered by the computer. @type {Record<Side, boolean>} */
     this.auto = { blue: false, red: true };
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) for (const s of /** @type {Spawn[]} */ ([...mission.units[side], ...(mission.forts?.[side] ?? [])])) {
-      const spec = UNITS[s.cls], land = !!spec.land;
+      const spec = UNITS[s.cls], land = !!spec.land, { lightTorpedoes, ...stock } = { torpedoes: spec.torpedoes, missiles: spec.missiles, sams: spec.sams, buoys: spec.buoys, lightTorpedoes: spec.lightTorpedoes, ...s.stock };
       /** @type {Unit} */
       const u = {
         id: this.nextId++, side, cls: s.cls, spec, name: s.name, x: s.x, z: s.z, y: land ? this.terrain.height(s.x, s.z) : 0, h: s.h, v: 0,
-        depth: s.depth ?? 0, depthOrder: s.depth ?? 0, hp: spec.hp, level: 2, radar: spec.radar > 0 && (land || side === 'blue'), posture: 'defend',
-        tubes: Array(spec.tubes).fill(1), torpedoes: spec.torpedoes, missiles: spec.missiles, sams: spec.sams, turrets: spec.turrets.map(() => ({ target: null, ready: 0 })), buoys: spec.buoys,
+        depth: s.depth ?? 0, depthOrder: s.depth ?? 0, hp: spec.hp * (s.hull ?? 1), level: 2, radar: spec.radar > 0 && (s.radar ?? (land || side === 'blue')), posture: 'defend',
+        tubes: Array.from({ length: spec.tubes }, (_, i) => (i < stock.torpedoes ? 1 : 0)), ...stock, turrets: spec.turrets.map(() => ({ target: null, ready: 0 })),
         path: [], pathV: 0, gun: null, salvos: [], rippled: 0, astern: 0, cd: { gun: 0, missile: 0, sam: 0, ping: 0, decoy: 0, buoy: 0, attack: 0, sonar: 0, dodge: 0, follow: 0, helo: 0 },
         crew: { ...spec.crew, ...s.crew }, duty: { attack: false, sonar: false, dodge: (s.crew?.dodge ?? spec.crew.dodge) > 0, helo: (s.crew?.helo ?? spec.crew.helo) > 0 }, leader: null, slot: null, dodge: null, alert: -1,
         helo: null, tow: spec.tow ? { on: false, out: 0, depth: 0 } : null,
-        ai: land ? null : { patrol: s.patrol ?? [], leg: 0, next: 0, evade: 0, strike: 20, hide: 0 },
+        ai: land ? null : { patrol: s.patrol ?? [], route: s.route ?? null, escort: s.escort ?? null, datum: null, leg: 0, next: 0, evade: 0, strike: 20, hide: 0 },
       };
-      u.helo = hangar(u); this.units.push(u);
+      u.helo = hangar(u, lightTorpedoes); this.units.push(u);
     }
   }
 
@@ -206,12 +210,19 @@ export class World {
     if (u.hp <= 0) return;
     u.hp -= amount;
     if (u.hp > 0) return;
-    this.units = this.units.filter((o) => o !== u);
+    this.units = this.units.filter((o) => o !== u); this.sunk.push(u);
     const ev = { type: 'sunk', id: u.id, cls: u.cls, side: u.side, name: u.name, x: u.x, y: u.y, z: u.z, h: u.h, depth: u.depth };
     this.tell('blue', ev); this.tell('red', ev);
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) this.contacts[side].delete(u.id);
     this.log(u.side, `${u.name} is lost`, 'warn', u);
     this.log(enemyOf(u.side), `${u.spec.label} ${u.spec.land ? 'destroyed' : 'sunk'}`, 'good', u);
+  }
+
+  /** A merchant is through. Nobody can touch it any more. @param {Unit} u */
+  arrive(u) {
+    this.units = this.units.filter((o) => o !== u); this.arrived.push(u);
+    const foe = enemyOf(u.side); this.contacts[foe].delete(u.id);
+    this.log(u.side, `${u.name} is in port`, 'good', u); this.log(foe, `${u.spec.label} reached port`, 'warn', u);
   }
 
   /** Orders are checked here and nowhere else. Anything a client may not do is ignored. @param {Side} side @param {Command} c */

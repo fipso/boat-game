@@ -37,8 +37,8 @@ import { enemyOf } from './world.js';
  * @typedef {{ out: Weapon | null, wait: number, stock: number, lost: boolean }} Hangar
  */
 
-/** @param {Unit} u @returns {Hangar | null} */
-export const hangar = (u) => (u.spec.pad ? { out: null, wait: 0, stock: u.spec.lightTorpedoes ?? 0, lost: false } : null);
+/** @param {Unit} u @param {number} [stock] Torpedoes on board for it, when that is not a full load. @returns {Hangar | null} */
+export const hangar = (u, stock = u.spec.lightTorpedoes ?? 0) => (u.spec.pad ? { out: null, wait: 0, stock, lost: false } : null);
 /** Torpedoes hanging under it, or ready for its next flight. @param {Hangar} b */
 export const loaded = (b) => (b.lost ? 0 : b.out ? b.out.flight?.fish ?? 0 : Math.min(HELO.load, b.stock));
 /** @param {Weapon} o */

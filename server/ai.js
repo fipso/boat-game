@@ -3,7 +3,7 @@ import { aimAhead, incoming } from './crew.js';
 import { covered, orderHelo } from './helo.js';
 import { sensePing } from './sensors.js';
 import { dropBuoy, fireGun, fireMissile, fireTorpedo } from './weapons.js';
-import { HELO, PING, THERMAL_LAYER } from '../shared/config.js';
+import { HELO, KNOT, PING, THERMAL_LAYER } from '../shared/config.js';
 /** @import { Side, Vec2 } from '../shared/types.js' */
 /** @import { Unit, World } from './world.js' */
 
@@ -17,7 +17,17 @@ import { HELO, PING, THERMAL_LAYER } from '../shared/config.js';
  * @property {number} evade    Running from a torpedo until this time.
  * @property {number} strike   Earliest time for the next attack.
  * @property {number} hide     Slipping away from a helicopter until this time.
+ * @property {Vec2[] | null} [route]  Set for merchants: where they go, once. `leg` is the next point.
+ * @property {{ ahead: number, side: number } | null} [escort]  Set for their escorts.
+ * @property {{ x: number, z: number, until: number } | null} [datum]  Where an escort thinks a torpedo came from.
+ * @property {number} [heard]  Newest torpedo it has reacted to.
+ * @property {number} [turned]  When an escort last chose a new leg.
+ * @property {number} [scared]  A merchant runs at full speed until this time.
+ * @property {boolean} [astray]  It left its course to get away from a torpedo.
  */
+
+/** Escorts look for a submarine this far back along the course of its torpedo, for `search` seconds, and never leave the merchants by more than `leash`. */
+const DATUM = { back: 1300, search: 110, leash: 5000 };
 
 /** @param {World} w @param {Side} side */
 export function stepAi(w, side) {
@@ -26,13 +36,14 @@ export function stepAi(w, side) {
 
 /** @param {World} w @param {Unit} u @param {Brain} b */
 function think(w, u, b) {
+  if (b.route) return haul(w, u, b, b.route);
   const fish = incoming(w, u, 1500);
   if (fish) {
     if (w.time > b.evade) {
       const away = headingTo(fish, u) + (w.rand() < 0.5 ? 0.6 : -0.6);
       w.sailTo(u, w.inside({ x: u.x + Math.cos(away) * 1700, z: u.z + Math.sin(away) * 1700 }));
       if (u.spec.sub) u.depthOrder = u.depth > 120 ? 70 : 190;
-      b.evade = w.time + 14;
+      b.evade = w.time + 14; b.astray = true;
       // Whoever fired is somewhere behind the torpedo.
       const from = w.inside({ x: fish.x - Math.cos(fish.h) * 1400, z: fish.z - Math.sin(fish.h) * 1400 }); if (idle(u) && !covered(w, u.side, from)) orderHelo(w, u, from);
     }
@@ -44,6 +55,7 @@ function think(w, u, b) {
   if (u.helo || u.tow) searchDeep(w, u);
 
   if (!u.spec.sub && u.torpedoes > 0 && huntSub(w, u, b)) return;
+  if (b.escort && screen(w, u, b, b.escort)) return;
 
   let foe = null, score = Infinity;
   for (const c of w.contacts[u.side].values()) {
@@ -109,7 +121,8 @@ function searchDeep(w, u) {
 /** Surface ships close on a submarine contact, pin it down with buoys and pings, then attack. @param {World} w @param {Unit} u @param {Brain} b */
 function huntSub(w, u, b) {
   let sub = null, best = 4200;
-  for (const c of w.contacts[u.side].values()) if (c.domain !== 'surface' && c.domain !== 'land' && c.err < 1100) { const d = dist(u, c); if (d < best) { best = d; sub = c; } }
+  const lead = b.escort ? merchant(w, u.side) : undefined;
+  for (const c of w.contacts[u.side].values()) if (c.domain !== 'surface' && c.domain !== 'land' && c.err < 1100 && !(lead && dist(lead, c) > DATUM.leash)) { const d = dist(u, c); if (d < best) { best = d; sub = c; } }
   if (!sub) return false;
   if (sub.err > 140) {
     if (u.buoys > 0 && u.cd.buoy <= -20) dropBuoy(w, u, { x: sub.x + (w.rand() - 0.5) * sub.err, z: sub.z + (w.rand() - 0.5) * sub.err });
@@ -121,5 +134,57 @@ function huntSub(w, u, b) {
   }
   u.level = best < 2200 ? 1 : 2;
   if (u.path.length < 8) { const a = headingTo(sub, u) + 0.7; w.sailTo(u, w.inside({ x: sub.x + Math.cos(a) * 1500, z: sub.z + Math.sin(a) * 1500 })); }
+  return true;
+}
+
+// ---------------------------------------------------------------- convoys
+
+/** The merchant at the head of what is left of a convoy. @param {World} w @param {Side} side */
+const merchant = (w, side) => w.units.find((o) => o.side === side && o.ai?.route);
+/** Torpedoes somebody on this side has heard. @param {World} w @param {Side} side */
+const heard = (w, side) => w.weapons.filter((o) => o.kind === 'torpedo' && o.side !== side && o.seen);
+
+/** A merchant sails its route and nothing else. It only speeds up and turns away once an escort calls a torpedo. @param {World} w @param {Unit} u @param {Brain} b @param {Vec2[]} route */
+function haul(w, u, b, route) {
+  if (heard(w, u.side).some((o) => dist(o, u) < 4000)) b.scared = w.time + 60;
+  u.level = w.time < (b.scared ?? 0) ? 3 : 2;
+  if (dist(u, route[b.leg]) < 320) { if (++b.leg >= route.length) return w.arrive(u); u.path = []; }
+  if (w.time < b.evade) return;
+  const fish = incoming(w, u, 1300);
+  if (fish?.seen) {
+    const off = headingTo(fish, u), side = Math.sin(off - u.h) < 0 ? -0.9 : 0.9;
+    w.sailTo(u, w.inside({ x: u.x + Math.cos(u.h + side) * 1100, z: u.z + Math.sin(u.h + side) * 1100 })); b.evade = w.time + 18; b.astray = true; return;
+  }
+  if (!u.path.length || b.astray) { b.astray = false; w.sailTo(u, route[b.leg]); }
+}
+
+/** Weaves ahead of the merchants, and runs down the track of any torpedo to look for whoever fired it. @param {World} w @param {Unit} u @param {Brain} b @param {{ ahead: number, side: number }} post @returns {boolean} false once there is nobody left to guard */
+function screen(w, u, b, post) {
+  const lead = merchant(w, u.side); if (!lead) return false;
+  const fish = heard(w, u.side).filter((o) => o.id > (b.heard ?? 0)).at(-1);
+  if (fish) {
+    b.heard = fish.id;
+    // All it has is a bearing. A torpedo that took a bend points it the wrong way.
+    const at = w.inside({ x: fish.x - Math.cos(fish.h) * DATUM.back, z: fish.z - Math.sin(fish.h) * DATUM.back });
+    if (dist(at, lead) < DATUM.leash) { b.datum = { ...at, until: w.time + DATUM.search }; w.sailTo(u, at); if (idle(u) && !covered(w, u.side, at)) orderHelo(w, u, at); }
+  }
+  const spot = b.datum && w.time < b.datum.until ? b.datum : null; b.datum = spot;
+  if (b.astray) { b.astray = false; if (spot) w.sailTo(u, spot); else u.path = []; }
+  if (spot) {
+    const d = dist(u, spot); u.level = d > 1300 ? 3 : 1; u.radar = u.spec.radar > 0; if (u.tow && d > 1300) u.tow.on = false;
+    if (d < 2400 && u.buoys > 0 && u.cd.buoy <= -22) dropBuoy(w, u, { x: spot.x + (w.rand() - 0.5) * 1400, z: spot.z + (w.rand() - 0.5) * 1400 });
+    if (d < 2400 && u.cd.ping <= 0) { u.cd.ping = PING.cooldown; sensePing(w, u); }
+    if (u.path.length < 4) { const a = headingTo(spot, u) + 1; w.sailTo(u, w.inside({ x: spot.x + Math.cos(a) * 900, z: spot.z + Math.sin(a) * 900 })); }
+    return true;
+  }
+  u.radar = u.spec.radar > 0 && Math.floor(w.time / 25) % 3 !== 0;
+  const c = Math.cos(lead.h), s = Math.sin(lead.h), ahead = (u.x - lead.x) * c + (u.z - lead.z) * s; u.level = ahead < post.ahead * 0.4 ? 3 : 2;
+  if (u.tow && ahead < post.ahead * (u.tow.out ? 0.4 : 0.9)) u.tow.on = false; // with the cable out it is hardly faster than the merchants
+  if (u.path.length < 4 || ahead < -600) {
+    b.leg++; const side = b.leg % 2 ? post.side : -post.side;
+    // Where that place will be by the time it gets there.
+    const far = post.ahead + lead.v * Math.min(90, (Math.hypot(post.ahead - ahead, side) / (u.spec.knots * KNOT)) * 1.5);
+    if (u.path.length < 4 || w.time > (b.turned ?? 0) + 20) { b.turned = w.time; w.sailTo(u, w.inside({ x: lead.x + c * far - s * side, z: lead.z + s * far + c * side })); }
+  }
   return true;
 }

@@ -34,3 +34,27 @@ test('points that cannot be projected break the line instead of joining across',
   const ops = /** @type {[string, number, number][]} */ (clip([{ x: 10, y: 10 }, { x: Infinity, y: 5 }, { x: 300, y: 300 }, { x: 400, y: 400 }], []));
   assert.deepEqual(ops, [['M', 300, 300], ['L', 400, 400]]);
 });
+
+/** The real camera formulas, looking at the middle of the chart from `H` metres. @param {number} H */
+function camera(H) {
+  const tilt = 0.56, reach = H / 2 / Math.tan((30 * Math.PI) / 360), cam = { x: 0, z: 0, H };
+  const ahead = (/** @type {number} */ z) => reach - z * Math.sin(tilt);
+  return { cam, reach, ahead, project: (/** @type {number} */ x, /** @type {number} */ _, /** @type {number} */ z) => { const k = (300 * 2 * reach) / H / Math.max(1, ahead(z)); return { x: 400 + x * k, y: 300 + z * Math.cos(tilt) * k }; } };
+}
+
+test('a course that ends behind the leaning camera runs at the right angle on screen', () => {
+  const view = camera(600), c = { beginPath() {}, moveTo() {}, lineTo() {} }, o = Object.assign(Object.create(Overlay.prototype), { c, game: { view }, w: 800, h: 600 });
+  assert.ok(view.ahead(9000) < 0, 'the end is not behind the camera, so this proves nothing');
+  o.trace([{ x: 300, z: 0 }, { x: 300, z: 9000 }, { x: 2000, z: 9000 }, { x: 2000, z: 0 }]);
+  const [a, b, d] = o.line, on = view.project(300, 0, 200), x = a.x + ((on.y - a.y) / (b.y - a.y)) * (b.x - a.x);
+  assert.equal(o.line.length, 4); assert.ok(b.y > 600 && d.y > 600, JSON.stringify(o.line)); assert.ok(Math.abs(x - on.x) < 0.5, `${x} instead of ${on.x}`);
+});
+
+test('markers at the edge point towards far places in every direction', () => {
+  /** @type {Record<string, number>} */
+  const seen = {}, o = Object.assign(Object.create(Overlay.prototype), { w: 800, h: 600, dart: (/** @type {unknown} */ _, /** @type {number} */ a) => { seen.a = a; }, text() {}, inside: () => false });
+  for (const [x, z] of [[9000, 0], [0, 9000], [-9000, 9000], [0, -9000], [-9000, -9000]]) {
+    o.game = { view: camera(600), units: [{ x, z, name: 'u' }], panel: 138, session: { weapons: [], latest: null } }; o.offscreen();
+    assert.ok(Math.cos(seen.a - Math.atan2(z, x)) > 0.9, `${x}, ${z} is marked at ${((seen.a * 180) / Math.PI).toFixed(0)} degrees`);
+  }
+});

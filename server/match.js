@@ -47,7 +47,7 @@ export class Match {
     this.players.add(p);
     this.world.auto[side] = false;
     const m = this.mission;
-    send({ t: 'welcome', side, map: m.map, mission: { id: m.id, title: m.title, brief: m.brief }, canPause: this.solo });
+    send({ t: 'welcome', side, map: m.map, mission: { id: m.id, title: m.title, brief: m.brief, ends: m.ends }, canPause: this.solo });
     send(this.snapshot(p, []));
     return p;
   }
@@ -80,8 +80,9 @@ export class Match {
   judge() {
     for (const side of /** @type {Side[]} */ (['blue', 'red'])) {
       if (this.result[side]) continue;
-      if (!this.world.of(side).length) this.result[side] = 'lose';
-      else if (this.mission.goals[side].every((g) => g.optional || g.check(this.world) === 'done')) this.result[side] = 'win';
+      const states = this.mission.goals[side].filter((g) => !g.optional).map((g) => g.check(this.world));
+      if (!this.world.of(side).length || states.includes('failed')) this.result[side] = 'lose';
+      else if (states.every((s) => s === 'done')) this.result[side] = 'win';
     }
   }
 
@@ -103,7 +104,7 @@ export class Match {
         return o.flight?.heard ? { id: o.id, kind: o.kind, own: false, h: 0, y: 0, state: 'run', ...o.flight.heard } : [];
       }),
       objectives: this.mission.goals[p.side].map((g) => {
-        const s = g.check(w); return { text: g.text, state: s === 'open' && g.optional && result === 'win' ? 'done' : s };
+        const s = g.check(w); return { text: g.text, state: s === 'open' && g.keep && result === 'win' ? 'done' : s, zone: g.zone, left: g.limit && s === 'open' ? Math.max(0, Math.ceil(g.limit - w.time)) : undefined };
       }),
     };
   }

@@ -1,5 +1,6 @@
 import { UNITS } from '../../shared/config.js';
-import { AMBER, ARMS, BLACK, block, closeIn, DARK, dome, fin, FIN, GLASS, gun, HAZE, helicopter, Kit, lid, ORANGE, PALE, PLAIN, panel, post, pressureHull, sail, scanner, screw, SHINE, SOOT, tube, WHITE } from './parts.js';
+import { rng } from '../../shared/math.js';
+import { AMBER, ARMS, BLACK, block, closeIn, DARK, dome, fin, FIN, GLASS, gun, HAZE, helicopter, Kit, lid, ORANGE, PALE, PLAIN, panel, post, pressureHull, sail, scanner, screw, SHINE, SOOT, tube, WHITE, wires } from './parts.js';
 /** @import * as THREE from 'three' */
 /** @import { ShipClass } from '../../shared/types.js' */
 /** @import { P3 } from './parts.js' */
@@ -137,8 +138,33 @@ function dieselSub() {
   return { ...k.done(), mounts: [], sub: true, sits: 1.8, from: {} };
 }
 
+/** Merchant: high dark sides, a red deck full of containers, and everybody lives at the stern. No weapons, so nothing on it is white. @returns {Model} */
+function freighter() {
+  const k = new Kit(), d = 8.2, RUST = 0x8a4a3c, BUFF = 0xc9bfa6, BOXES = [0x9a4637, 0x3e6f7c, 0xb48540, 0x7d878c, 0x35506d, 0x5d7a56, 0xa8603c]; k.hull(172, 26, { deck: d, rise: 3.6, stern: 0.9, entry: 0.7, color: 0x34444e, floor: RUST });
+  k.bollards([78, 62, -52, -80]).deckRail(-84, 84).stripe([[81, 0], [66, 0]], 0.3, BUFF).hatches([[70, 4], [70, -4]]); k.add(post(75, k.deck(75).y, 0, 0.5, 0.25, 11, BUFF, 10), block(75, k.deck(75).y + 7, 0, 0.5, 0.35, 5, BUFF)); breakwater(k, 65, 7);
+
+  // Seven holds, boxes two to four high. The gaps are where the cranes stand.
+  const rand = rng(12), holds = [[-37, 3], [-23.6, 4], [-10.2, 3], [10.4, 4], [23.8, 3], [44.4, 3], [57.6, 2]];
+  for (const [x, high] of holds) {
+    k.add(block(x, d, 0, 12.9, 1.5, 21, DARK)); const wide = x > 50 ? 6 : 8;
+    for (let i = 0; i < wide; i++) { const n = Math.max(1, high - (rand() < 0.3 ? 1 : 0)); for (let j = 0; j < n; j++) { const z = (i - (wide - 1) / 2) * 2.56, y = d + 1.55 + j * 2.62, c = BOXES[Math.floor(rand() * BOXES.length)]; k.add(block(x, y, z, 12.2, 2.56, 2.44, c)); for (const s of [1, -1]) k.fit(block(x + s * 6.13, y + 0.2, z, 0.06, 2.1, 0.1, SOOT)); } }
+  }
+  for (const x of [0.1, 34.1]) {
+    k.add(post(x, d, 0, 1.7, 1.5, 13.5, BUFF, 16), block(x, d + 13.5, 0, 4.4, 3, 3.6, BUFF, { fore: 0.8 }), block(x + 2.1, d + 14.6, 0, 0.2, 1.1, 2.6, GLASS), tube([x + 1.5, d + 14.4, 0], [x + 27, d + 17, 0], 0.75, 0.4, BUFF, 8)); k.ring(x, 0, 2.9, 0.25, AMBER, d + 0.02);
+    k.fit(wires([[[x, d + 18.5, 0], [x + 26.6, d + 17.2, 0]], [[x + 26.8, d + 16.8, 0], [x + 26.8, d + 13.2, 0]]], 0.07, SOOT), post(x, d + 16.5, 0, 0.3, 0.2, 2.2, BUFF, 8), block(x + 26.8, d + 12.6, 0, 0.8, 0.8, 0.5, AMBER));
+  }
+
+  const low = k.house(-60, d, 0, 24, 3.4, 23, BUFF, { side: 0.2 }), home = k.house(-57.5, d + 3.4, 0, 15, 11.4, 21, PALE, { fore: 0.5, side: 0.3 }), bridge = k.house(-56.6, d + 14.8, 0, 11, 3.4, 21, PALE, { fore: 0.9, aft: 0.4, side: 0.2 });
+  k.windows(bridge, 0.4, 0.82, 12, 0.7).roofRail(bridge).roofRail(low).doors(low, 'star', [0.2, 0.7]).doors(low, 'port', [0.2, 0.7]).doors(low, 'aft', [0.25, 0.75]); for (const z of [1, -1]) k.add(block(-54.4, d + 14.6, z * 11.6, 4, 0.4, 2.4, PALE), block(-52.5, d + 15, z * 11.6, 0.3, 1.2, 2.4, PALE));
+  for (let row = 0; row < 4; row++) for (let i = 0; i < 8; i++) k.fit(panel(home, 'fore', 0.09 + i * 0.112, 0.13 + i * 0.112, 0.08 + row * 0.24, 0.17 + row * 0.24, GLASS, SHINE)); for (const f of /** @type {const} */ (['port', 'star'])) for (let row = 0; row < 4; row++) for (let i = 0; i < 5; i++) k.fit(panel(home, f, 0.12 + i * 0.17, 0.17 + i * 0.17, 0.08 + row * 0.24, 0.17 + row * 0.24, GLASS, SHINE));
+  pole(k, -57, d + 18.2, 8, [[3, 7], [5.6, 4]]); k.funnel(-69.6, d + 3.4, 6.4, 12.5, 6.4, { fore: 0.8, aft: 0.3, side: 0.5 }, 1).add(block(-69.8, d + 11, 0, 6.3, 2.2, 6.2, RUST));
+  for (const z of [1, -1]) { k.boat(-66, d + 3.4, z * 9.4); davits(k, -66, d + 3.4, z * 9.6); k.rafts(-49.6, d, z * 11, 2); }
+  k.whips([[-60, d + 18.2, 6], [-60, d + 18.2, -6]], 6).gear([[-77, d, 6], [-77, d, -6], [63, k.deck(63).y, 5, 'locker'], [-45, d, 11.4, 'fire'], [-45, d, -11.4, 'fire']]).crew([[72, k.deck(72).y, 1.6, ORANGE], [-46.5, d, 8.5, ORANGE], [-79, d, 2], [-54.4, d + 15, 11.8]]);
+  return { ...k.done(), mounts: [radar([-55, d + 18.2, 0], 4)], sub: false, sits: 0, from: {} };
+}
+
 /** @type {Partial<Record<ShipClass, Model>>} */
 const cache = {};
-const build = { destroyer, frigate, corvette, attackSub, dieselSub };
+const build = { destroyer, frigate, corvette, attackSub, dieselSub, freighter };
 /** @param {ShipClass} cls @returns {Model} */
 export const model = (cls) => (cache[cls] ??= build[cls]());

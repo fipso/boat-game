@@ -9,7 +9,7 @@
  * @typedef {{ x: number, z: number, h: number }} Pose
  *
  * @typedef {'blue' | 'red'} Side
- * @typedef {'destroyer' | 'frigate' | 'attackSub' | 'corvette' | 'dieselSub'} ShipClass
+ * @typedef {'destroyer' | 'frigate' | 'attackSub' | 'corvette' | 'dieselSub' | 'freighter'} ShipClass
  * @typedef {'flak' | 'samSite' | 'battery' | 'torpedoPost'} FortClass  Camps on land.
  * @typedef {ShipClass | FortClass} UnitClass
  * @typedef {'direct' | 'search' | 'wait'} TorpedoMode
@@ -148,9 +148,13 @@
  *
  * @typedef {{ type: string, [key: string]: any }} GameEvent
  *
+ * @typedef {{ x: number, z: number, r: number, name: string, foe?: boolean, lane?: Vec2[] }} Zone  A place that matters to a goal. `foe` marks one the enemy must not reach, `lane` the course they are expected on.
+ *
  * @typedef {object} Objective
  * @property {string} text
  * @property {'open' | 'done' | 'failed'} state
+ * @property {Zone} [zone]
+ * @property {number} [left]      Seconds left to do it.
  *
  * @typedef {object} Snapshot
  * @property {'snap'} t
@@ -172,11 +176,13 @@
  * @property {{ x: number, z: number, r: number }[]} clear  Kept free of islands.
  * @property {{ x: number, z: number, r: number }[]} [islands]  Hand placed islands.
  *
+ * @typedef {{ title: string, text: string }} Ending  What the last screen says.
+ *
  * @typedef {object} Welcome
  * @property {'welcome'} t
  * @property {Side} side
  * @property {MapSpec} map
- * @property {{ id: string, title: string, brief: string }} mission
+ * @property {{ id: string, title: string, brief: string, ends: Record<'win' | 'lose', Ending> }} mission
  * @property {boolean} canPause
  *
  * @typedef {(
