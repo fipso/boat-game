@@ -18,9 +18,9 @@ const TOUCH = [
   ['Tap a ship', 'Select it. Hold its card to select several.'], ['Tap the sea', 'Sail there.'],
   ['Press the sea, pull', 'Sail there and set the final heading.'], ['Tap an enemy', 'Open the wheel of weapons around it.'],
   ['Pull the missile out', 'On the wheel or on its button, sends several at once.'], ['Pull a submarine', 'Down to dive, up to surface.'],
-  ['Drag, pinch', 'Move the view, zoom.'], ['Double tap a ship', 'Fly in close. The view sails along with it.'],
+  ['Drag, pinch', 'Move the view, zoom. Works across the buttons too.'], ['Double tap a ship', 'Fly in close. The view sails along with it.'],
   ['Torpedo', 'Drag both handles, then launch. Offline, time slows down.'], ['Press while armed', 'Shows where the shot goes. Let go to fire.'],
-  ['Speed drum', 'Roll it up for more, or tap an order on it.'], ['Two fingers', 'Tap to pause. It also cancels what one finger began.'],
+  ['Speed', 'Tap it, then roll the drum. Or hold and roll at once.'], ['Two fingers', 'Tap to pause. It also cancels what one finger began.'],
   ['Press another ship', 'The selected vessels follow it.'], ['Crew', 'Radar, air defence, and what the crew does by itself.'],
 ];
 
@@ -72,7 +72,7 @@ export class Hud {
       const d = (/** @type {any} */ (e).wheelDeltaY ?? -e.deltaY) / 120; if (d * this.turned < 0) this.turned = 0;
       this.turned += d; const n = Math.trunc(this.turned); if (!n) return; this.turned -= n; this.game.changeSalvo(n); this.refresh();
     }, { passive: false });
-    this.clock.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (!b) return; b.blur(); if (b.dataset.sound !== undefined) { this.openMixer(!this.mixer.classList.contains('open')); return; } const r = Number(b.dataset.rate); if (r) { this.game.rate = null; this.game.session.pause(false); this.game.session.speed(r); } else this.togglePause(); });
+    this.clock.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (!b) return; b.blur(); if (b.dataset.sound !== undefined) { this.openMixer(!this.mixer.classList.contains('open')); return; } if (b.dataset.gear !== undefined) { this.pad.shift(); return; } const r = Number(b.dataset.rate); if (r) { this.game.rate = null; this.game.session.pause(false); this.game.session.speed(r); } else this.togglePause(); });
     this.tag.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (b && this.game.fish !== null) this.game.session.order({ type: 'wake', weapon: this.game.fish, delay: Number(b.dataset.wake) }); });
     this.mixer.addEventListener('input', (e) => { const i = /** @type {HTMLInputElement} */ (e.target); sound.setLevel(/** @type {'music' | 'effects'} */ (i.dataset.mix), Number(i.value) / 100); this.showMix(); });
     // Letting go of the effects slider plays one, so you can hear what you chose.
@@ -80,7 +80,7 @@ export class Hud {
     this.mixer.addEventListener('keydown', (e) => { if (e.key.startsWith('Arrow')) e.stopPropagation(); });
     $(this.mixer, '[data-mute]').addEventListener('click', () => { sound.toggleMute(); this.showMix(); });
     addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'm' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { sound.toggleMute(); this.showMix(); } });
-    addEventListener('pointerdown', (e) => { const t = /** @type {Element} */ (e.target); if (!t.closest('.mixer, .speaker')) this.openMixer(false); });
+    addEventListener('pointerdown', (e) => { const t = /** @type {Element} */ (e.target); if (!t.closest('.mixer, .speaker, [data-noise]')) this.openMixer(false); });
     // The console and the thumb plates have their own sounds; every other button taps.
     root.addEventListener('click', (e) => { const b = /** @type {Element} */ (e.target).closest('button'); if (b && !b.closest('.console, .thumbs')) sound.play('tap', { gain: 0.6 }); });
     this.showMix();

@@ -70,15 +70,16 @@ Phones and tablets, held sideways:
 | Press the sea, then pull | Sail there and set the final heading |
 | Tap an enemy | Opens a wheel with everything that can reach it. Pull the missile outwards to send several |
 | Torpedo | Drag the two handles, then press Launch. The campaign runs at a quarter of the speed meanwhile |
-| Speed drum | Roll it up for more, or tap the order above or below |
+| Tap the speed | Opens a drum: roll it up for more, or tap the order above or below. Holding it opens and rolls it in one go |
+| Tap 1× | Double speed, four times, and back |
 | Pull a submarine | Down to dive, up to surface |
 | Drag, pinch | Move the view, zoom |
 | Double tap a ship | Fly in close |
 | Tap with two fingers | Pause |
 
-A second finger takes back whatever the first one was doing. On a phone the group follows its first ship from the start.
+A drag or pinch may start on a button, only a clean tap presses it. A second finger takes back whatever the first one was doing. On a phone the group follows its first ship from the start.
 
-On Android the game takes the whole screen when you set sail. iPhones only allow that for videos: swipe the title screen up to put the address bar away, or use Share, then Add to Home Screen, and start it from there.
+On Android the game takes the whole screen when you set sail. iPhones only allow that for videos: there the address bar goes away when you drag the map, and Share, then Add to Home Screen gets rid of it for good.
 
 ## Layout
 
@@ -87,7 +88,7 @@ On Android the game takes the whole screen when you set sail. iPhones only allow
 - A ping is heard twice as far as it finds anything. One listener gets the bearing and a rough distance, listeners whose bearings cross get a position, and the thermal layer shortens both ways. The numbers are `PING` in `shared/config.js`, the rule is `overhear` in `server/sensors.js`. The helicopter's sonar follows the same rule and never gives away the ship.
 - `server/helo.js` flies the helicopter of a vessel with a `pad` in its spec. In the air it is a weapon, not a vessel: the player only says where, the crew lowers the sonar, hunts within `HELO.search` of that place and drops light torpedoes. Its level is `CREW.helo`. The towed sonar (`tow` in the spec, `TOW` in `shared/config.js`) is in `world.js` and listens through `sense` in `sensors.js`. Both hang below the thermal layer.
 - `client/` draws snapshots and sends orders. It never decides an outcome. `overlay.js` strokes only the part of a line that is on screen: zoomed in, a dashed course runs for hundreds of thousands of pixels.
-- `client/input.js` is mouse and keyboard. Fingers go to `client/touch.js`, which turns what `fingers.js` recognises (tap, press, drag, pinch) into the same orders. `client/hud/pad.js` is the layout for thumbs, `drum.js` its engine order, and `thumbs.js` has the parts that work without a page. The buttons listen to the touch itself, because a browser sends no `click` while another finger is down. It replaces the console on touch screens. Add `?touch` to the address to see it on a desktop.
+- `client/input.js` is mouse and keyboard. Fingers go to `client/touch.js`, which turns what `fingers.js` recognises (tap, press, drag, pinch) into the same orders. `client/hud/pad.js` is the layout for thumbs, `drum.js` its engine order, and `thumbs.js` has the parts that work without a page. The buttons listen to the touch itself, because a browser sends no `click` while another finger is down, and hand it on to the sea once it turns into a drag. It replaces the console on touch screens. Add `?touch` to the address to see it on a desktop.
 - `client/view/` is the 3D picture. `islands.js` cuts land and plants into tiles so only what the camera sees is drawn, and close up it draws plants per 200 m patch, only the patches near the view; `foliage.js` has the plant and rock shapes in three levels of detail, `drift.js` the leaves in the air. `WIND` in `glsl.js` is the breeze they all share.
 - `client/meter.js` lowers the resolution when the graphics card can't keep up. Press F3 in the game, or open it with `?perf`, to see frame times and which card the browser uses.
 - `client/view/ships.js` builds the vessels in code from the pieces in `parts.js`. Launch cells, tubes and buoys are counted from the unit specs, so what you see on deck is what the ship carries. Weapons are nearly white with amber lines around them; keep that rule when adding parts, it is what makes them easy to spot.

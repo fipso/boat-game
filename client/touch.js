@@ -1,6 +1,7 @@
 import { UNITS } from '../shared/config.js';
 import { dist, headingTo } from '../shared/math.js';
 import { Fingers } from './fingers.js';
+import { covered } from './hud/thumbs.js';
 /** @import { Game } from './game.js' */
 /** @import { Vec2 } from '../shared/types.js' */
 
@@ -70,7 +71,9 @@ export function bindTouch(el, game, ui) {
       if (job === 'move') game.commitMove(); else if (job === 'aim') game.fire(x, y, false);
       calm();
     },
-    grab(x, y, dx, dy, free) {
+    grab(x, y, dx, dy, left) {
+      // What lies under a plate can't be seen, so a drag that came from there is never meant for it.
+      const free = left || covered({ x, y }, game.plates);
       const grip = free ? null : game.gripAt(x, y); if (grip) { job = 'grip'; game.grip = grip.id; off = { x: grip.x - x, y: grip.y - y }; return; }
       // Pulling a submarine up or down means depth. Sideways it moves the view, as everywhere else.
       const u = free || game.arm || Math.abs(dy) < Math.abs(dx) ? undefined : game.unitAt(x, y, BLUNT);

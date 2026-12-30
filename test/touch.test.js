@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Fingers, HOLD } from '../client/fingers.js';
 import { Game } from '../client/game.js';
 import { Roll } from '../client/hud/drum.js';
-import { aside, covered, frame, has, opening, places, threat } from '../client/hud/thumbs.js';
+import { aside, boxed, covered, frame, has, opening, places, threat } from '../client/hud/thumbs.js';
 import { Session } from '../client/net.js';
 import { bindTouch } from '../client/touch.js';
 import { Match } from '../server/match.js';
@@ -92,7 +92,7 @@ test('the alarm tells what arrives first, and shows it together with its victim'
 test('every mission opens with the group between the plates', () => {
   for (const m of Object.values(missions)) for (const [width, height] of [[844, 390], [750, 340], [844, 290], [667, 375]]) {
     const [a, ...rest] = m.units.blue, group = [a, ...rest.filter((u) => dist(u, a) < 500)], v = opening(group, { width, height }), k = height / v.H;
-    for (const u of group) { const x = width / 2 + (u.x - v.x) * k, y = height / 2 + (u.z - v.z) * k; assert.ok(x > 226 && x < width - 154 && y > 50 && y < height - 16, `${m.id}, ${u.name} at ${Math.round(x)}, ${Math.round(y)} of ${width} x ${height}`); }
+    for (const u of group) { const x = width / 2 + (u.x - v.x) * k, y = height / 2 + (u.z - v.z) * k; assert.ok(x > 190 && x < width - 142 && y > 56 && y < height - 14, `${m.id}, ${u.name} at ${Math.round(x)}, ${Math.round(y)} of ${width} x ${height}`); }
   }
 });
 
@@ -146,6 +146,18 @@ test('dragging moves the view and pinching keeps the sea under the fingers, neit
 test('pulling a submarine down dives', () => {
   const b = bridge(), sub = b.game.units[2]; b.view.cam.x = sub.x; b.view.cam.z = sub.z; const p = b.view.project(sub.x, -sub.depth, sub.z); b.drag(p.x, p.y, p.x + 4, p.y + 90);
   const [o] = b.orders(); assert.ok(o.type === 'depth' && o.unit === sub.id && o.depth > sub.depth + 20, JSON.stringify(o)); assert.deepEqual(b.game.selected, [sub.id]);
+});
+
+test('a drag that comes from under a plate only moves the view, even with a submarine there', () => {
+  const b = bridge(), sub = b.game.units[2]; b.view.cam.x = sub.x; b.view.cam.z = sub.z; const p = b.view.project(sub.x, -sub.depth, sub.z), z = b.view.cam.z;
+  b.game.plates = [{ x0: p.x - 30, y0: p.y - 20, x1: p.x + 30, y1: p.y + 20 }]; b.drag(p.x, p.y, p.x + 4, p.y + 90); assert.deepEqual(b.orders(), []); assert.ok(b.view.cam.z < z - 50, 'the view did not move');
+});
+
+test('a browser that keeps clear of the notch by itself is told apart from one that does not', () => {
+  const phone = { width: 393, height: 852 };
+  assert.ok(boxed(725, phone, 59), 'Chrome with its bar on the right'); assert.ok(boxed(734, phone, 59), 'Chrome without it');
+  assert.ok(!boxed(852, phone, 59), 'Safari and the home screen reach under the notch'); assert.ok(!boxed(784, phone, 59), 'so does a page that only makes room for a bar');
+  assert.ok(!boxed(667, { width: 375, height: 667 }, 0), 'a phone without a notch'); assert.ok(!boxed(393, phone, 0), 'a phone held upright');
 });
 
 test('tapping an enemy offers what reaches it, and gives no order', () => {

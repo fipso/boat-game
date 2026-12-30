@@ -3,7 +3,7 @@ import { bearing, clamp, dist, headingTo } from '../../shared/math.js';
 import { Drum } from './drum.js';
 import { $, el, flag, ICON, MODE, PATTERN, rack, STATIONS, text } from './kit.js';
 import { helicopter, profile } from './profiles.js';
-import { around, frame, has, places, threat } from './thumbs.js';
+import { around, boxed, frame, has, places, threat } from './thumbs.js';
 import './pad.css';
 /** @import { ContactView, ShipClass, Station, TorpedoMode, UnitView } from '../../shared/types.js' */
 /** @import { Answer } from '../game.js' */
@@ -22,8 +22,10 @@ const station = (/** @type {number} */ i, size = 20) => `<svg class="art line" w
 const HINT = { torpedo: '', missile: 'Tap a target. Pull the missile button up to send several.', gun: 'Tap a target.', buoy: 'Tap where to drop it.', helo: 'Tap where it should search.' };
 /** Pixels to pull for one more missile. */
 const NOTCH = 17;
-/** Pixels a finger may be next to a button and still press it. */
-const REACH = 24;
+/** Pixels a finger may slip on a button and still press it. Further than that it drags the view, and sooner while another finger is down, which makes it a pinch. */
+const REACH = 24, PINCH = 12;
+/** How far down the page rests on an iPhone, so there is something to scroll both ways. */
+const REST = 500;
 /** iPads and Android give a page the whole screen when it asks. iPhones only do that for videos. */
 const doc = /** @type {Document & { webkitFullscreenEnabled?: boolean }} */ (document), WHOLE = !!(doc.fullscreenEnabled || doc.webkitFullscreenEnabled), IPHONE = !WHOLE && 'standalone' in navigator;
 /** Opened from the home screen, without a browser around it. */
@@ -42,32 +44,48 @@ export class Pad {
     this.waiting = false;
     /** When a button was last pulled or held, so the click that follows does not count as a tap. */
     this.pulled = -1e9;
+    /** Every finger on the glass, wherever it is. @type {Set<number>} */
+    this.touches = new Set();
+    /** Fingers that came down on a plate, the button they would press, and whether a drag goes through to the view. @type {Map<number, { b: HTMLElement | null, x: number, y: number, through: boolean }>} */
+    this.down = new Map();
+    /** The missile button being pulled. @type {{ id: number, x: number, y: number, n: number, moved: boolean, pulled: boolean } | null} */
+    this.pull = null;
+    /** On an iPhone: where the page is scrolled to, where it was before the finger, and how often scrolling did not put the address bar away. */
+    this.scrolled = 0; this.start = 0; this.vain = 0;
+    /** Runs while a card or the speed is being held. */
+    this.timer = 0;
+    /** When the open drum closes again. */
+    this.until = 0;
+    /** The game speed that was asked for, until the server confirms it. @type {{ n: number, until: number } | null} */
+    this.geared = null;
     /** @type {{ id: number, el: HTMLElement }[]} */
     this.cards = [];
     /** @type {{ key: Key, el: HTMLButtonElement }[]} */
     this.keys = [];
     /** What the wheel offers right now. @type {Answer[]} */
     this.answers = [];
-    this.drum = new Drum(SPEED_LEVELS.map((l) => l.name), (level) => { for (const u of this.game.helms) this.game.session.order({ type: 'speed', unit: u.id, level }); });
+    this.drum = new Drum(SPEED_LEVELS.map((l) => l.name), (level) => { this.until = performance.now() + 800; for (const u of this.game.helms) this.game.session.order({ type: 'speed', unit: u.id, level }); });
     /** Vessel the drum reads. @type {number | null} */
     this.helm = null;
     /** What the last touch landed on, for `?perf`. */
     this.hit = '';
 
     this.el = el(`<div class="thumbs"><div class="ships"></div>
-      <div class="engine"><div class="pace"><b data-kn>0</b> kn</div><div class="din" title="How far away you can be heard"><i></i></div></div>
-      <i class="probe"></i><div class="grid"></div><div class="crewbox"></div>
+      <button class="knots" data-helm aria-label="Engine order"><span class="pace"><b data-kn>0</b> kn</span><span class="slot"></span><span class="din"><i></i></span></button>
+      <div class="engine"><div class="pace"><b data-kn>0</b> kn</div><div class="din"><i></i></div></div>
+      <div class="grid"></div><div class="crewbox"></div>
       <div class="side"><button class="alarm" data-alarm><span></span><svg viewBox="0 0 8 14"><path d="M1 1l6 6-6 6"/></svg></button><div class="file"><b></b><span></span></div></div></div>`);
     this.hand = el(`<div class="thumbs hand"><div class="wheel" role="group" aria-label="Weapons"></div>
       <div class="launch"><div class="aims">${/** @type {TorpedoMode[]} */ (['direct', 'search', 'wait']).map((m) => `<button data-mode="${m}">${ICON[m]}<span>${MODE[m]}</span></button>`).join('')}</div><button class="fire" data-fire><b>Launch</b><span></span></button></div>
       <button class="cancel" data-cancel>Cancel</button><p class="hint glass"></p></div>`);
     this.turn = el(`<div class="turn glass"><div><svg viewBox="0 0 90 70"><rect class="was" x="8" y="4" width="32" height="58" rx="5"/><rect x="24" y="30" width="58" height="32" rx="5"/><path d="M52 8c14 0 20 6 20 16M66 18l6 7 6-7"/></svg><h2>Turn your phone sideways</h2><p>The sea needs the room. ${WHOLE ? 'If the picture does not turn, tap here.' : 'If the picture does not turn, switch off the rotation lock.'}</p></div></div>`);
-    $(this.el, '.din').before(this.drum.el);
-    hud.root.append(this.el, this.hand, this.turn);
+    $(this.el, '.engine .din').before(this.drum.el);
+    /** Measures what the browser reports about the edges. Not on the plates, which are hidden before a mission starts. */
+    this.probe = el('<i class="probe"></i>'); hud.root.append(this.el, this.hand, this.turn, this.probe);
 
     for (const box of [this.el, this.hand]) box.addEventListener('click', (e) => this.press(e));
     hud.orders.addEventListener('click', (e) => { if (this.on && !(/** @type {Element} */ (e.target).closest('button'))) hud.orders.classList.toggle('open'); });
-    this.drum.bind($(this.el, '.engine')); this.bindCards(); this.bindTaps();
+    this.drum.bind($(this.el, '.engine')); this.bindTaps(); this.bindCards(); this.bindHelm();
     this.bindPull(this.el.querySelector('.grid') ?? this.el, '[data-arm=missile]', (from, x, y) => from.y - y, () => {});
     this.bindPull($(this.hand, '.wheel'), '[data-answer=missile]', (_, x, y) => { const h = this.game.hub(); return h ? Math.hypot(x - h.x, y - h.y) - h.r - 14 : 0; }, (x, y) => { const h = this.game.hub(), a = this.answers.find((o) => o.id === 'missile'); if (h && a && Math.hypot(x - h.x, y - h.y) > h.r * 0.5) this.answer(a); });
     hud.root.addEventListener('contextmenu', (e) => { if (this.game.touch) e.preventDefault(); });
@@ -77,8 +95,41 @@ export class Pad {
     this.tries = 0; addEventListener('click', (e) => { if (/** @type {Element} */ (e.target).closest('[data-start]')) this.fill(); }); addEventListener('pointerup', () => { if (!this.game.menu && this.tries < 3) this.fill(); });
     this.turn.addEventListener('click', () => this.fill()); document.addEventListener('fullscreenchange', () => this.fit());
     const full = el(`<button class="full" data-full aria-label="Full screen"><svg viewBox="0 0 16 16"><path d="M1.500 5.500v-4h4M10.500 1.500h4v4M14.500 10.500v4h-4M5.500 14.500h-4v-4"/></svg></button>`); full.addEventListener('click', (e) => { e.stopPropagation(); this.fill(); }); hud.clock.append(full);
+    // One button for the speed of the game instead of three, and the sound moves to where the game is paused.
+    this.gear = el('<button class="gear touch" data-gear aria-label="Game speed">1×</button>'); $(hud.clock, '.rate').append(this.gear);
+    const noise = el('<button class="touch" data-noise>Sound</button>'); $(hud.pausedNote, 'div').append(noise); noise.addEventListener('click', () => hud.openMixer(!hud.mixer.classList.contains('open')));
     // On an iPhone the page can't do it. Swiping it up puts the bar away, so there has to be something to swipe.
-    if (IPHONE && !alone()) { document.documentElement.classList.add('tall'); $(hud.title, '.row').after(el('<p class="bar touch">Swipe up to hide the address bar. For the whole screen, tap Share, then Add to Home Screen.</p>')); }
+    this.tall = IPHONE && !alone(); this.barred = false; this.nudges = 0; this.nudging = false; if (this.tall) { document.documentElement.classList.add('tall'); $(hud.title, '.row').after(el('<p class="bar touch">The address bar goes away when you drag the map. For the whole screen, tap Share, then Add to Home Screen.</p>')); this.bindScroll(); }
+  }
+
+  // ---- iPhones: the address bar and the notch
+
+  /**
+   * An iPhone puts its address bar away when a finger scrolls the page, and nothing else does it. So as long as the bar
+   * is there, dragging the sea up or down scrolls the page and the view follows it. Once the bar is gone, drags belong
+   * to the game alone.
+   */
+  bindScroll() {
+    let rest = 0; history.scrollRestoration = 'manual';
+    addEventListener('scroll', () => {
+      const dy = scrollY - this.scrolled, v = this.game.view; this.scrolled = scrollY; clearTimeout(rest); rest = window.setTimeout(() => { if (this.barred && scrollY - this.start > 60 && !this.game.menu) this.vain++; this.settle(); }, 500);
+      if (dy && !this.game.menu) { const x = v.width / 2, y = v.height / 2; v.dragTo(v.ground(x, y), x, y - dy); v.grab = null; }
+    }, { passive: true });
+  }
+  /** Puts the page back to where it can be scrolled both ways. */
+  settle() { if (!this.tall || !this.barred || this.touches.size) return; scrollTo(0, REST); this.scrolled = this.start = scrollY; }
+  /** Lets a finger on the sea scroll the page, but only for a drag that would move the view. */
+  slack() { const g = this.game; flag(document.documentElement, 'swipe', !!this.tall && (g.menu || this.upright || (this.barred && this.vain < 3 && !g.arm && !g.aimed && g.target === null && g.fish === null))); }
+  /** What the browser says the notch takes on the left and on the right, in pixels. */
+  notch() { const n = this.probe; return Math.max(...['left', 'right'].map((s) => { n.style.width = `env(safe-area-inset-${s})`; return n.offsetWidth; })); }
+  /**
+   * Chrome only lets a page under the notch when its viewport tag asks for it. It looks once the page has loaded and
+   * whenever the tag changes, and sometimes misses the first time.
+   */
+  nudge() {
+    const m = /** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name=viewport]')); if (!m || this.nudging || this.nudges > 1) return; this.nudging = true; this.nudges++;
+    const all = m.content, ask = () => window.setTimeout(() => { m.content = all.replace(',viewport-fit=cover', ''); window.setTimeout(() => { m.content = all; }, 150); window.setTimeout(() => { this.nudging = false; this.fit(); }, 1200); }, 400);
+    if (document.readyState === 'complete') ask(); else addEventListener('load', ask);
   }
 
   /** Takes the whole screen, sideways, where the browser allows it. */
@@ -92,28 +143,30 @@ export class Pad {
 
   /** Chooses between the two layouts, for a screen that was turned or resized. */
   fit() {
-    const g = this.game, root = this.hud.root, w = root.clientWidth, h = root.clientHeight, on = this.forced || this.media.matches, upright = on && w < 620 && h > w; this.on = on; g.fine = on ? 0.5 : 1; flag(root, 'pad', on); flag(root, 'upright', upright); flag(document.documentElement, 'phone', on); flag(root, 'windowed', on && WHOLE && !this.forced && !document.fullscreenElement && !alone()); flag(root, 'barred', IPHONE && Math.min(screen.width, screen.height) - h > 24);
+    const g = this.game, root = this.hud.root, w = root.clientWidth, h = root.clientHeight, on = this.forced || this.media.matches, upright = on && w < 620 && h > w; this.on = on; g.fine = on ? 0.5 : 1; flag(root, 'pad', on); flag(root, 'upright', upright); flag(document.documentElement, 'phone', on); flag(root, 'windowed', on && WHOLE && !this.forced && !document.fullscreenElement && !alone()); this.barred = !!this.tall && Math.min(screen.width, screen.height) - h > 24; flag(root, 'barred', this.barred);
+    if (this.tall) { const box = boxed(w, screen, this.notch()); flag(document.documentElement, 'boxed', box); if (box) this.nudge(); if (!this.barred) this.vain = 0; this.settle(); }
     if (upright !== this.upright) {
       // Nobody can see the fight behind the notice, so the campaign waits.
       const s = g.session; this.upright = upright;
       if (s.welcome?.canPause && !g.menu) { if (upright) { this.waiting = !s.latest?.paused; s.pause(true); } else if (this.waiting) { this.waiting = false; s.pause(false); } }
     }
-    this.shape = ''; this.measure();
+    this.slack(); this.shape = ''; this.measure();
   }
 
   /** What a screenshot of `?perf` from a phone should tell. */
   report() {
     if (!this.on) return ''; const r = this.hud.root, c = getComputedStyle(r), v = window.visualViewport;
-    return `\npage ${r.clientWidth} x ${r.clientHeight}   window ${innerWidth} x ${innerHeight}   screen ${screen.width} x ${screen.height} @${devicePixelRatio}${v && v.scale !== 1 ? `   zoomed ${v.scale.toFixed(2)}` : ''}\nedges ${c.getPropertyValue('--l') && [...'lrtb'].map((k) => { const n = /** @type {HTMLElement} */ ($(this.el, '.probe')); n.style.width = `var(--${k})`; return Math.round(n.offsetWidth); }).join(' ')}   scrolled ${Math.round(scrollY)}\ntouched ${this.hit || 'nothing yet'}`;
+    return `\npage ${r.clientWidth} x ${r.clientHeight}   window ${innerWidth} x ${innerHeight}   screen ${screen.width} x ${screen.height} @${devicePixelRatio}${v && v.scale !== 1 ? `   zoomed ${v.scale.toFixed(2)}` : ''}\nedges ${c.getPropertyValue('--l') && [...'lrtb'].map((k) => { this.probe.style.width = `var(--${k})`; return Math.round(this.probe.offsetWidth); }).join(' ')}   notch ${this.notch()}${document.documentElement.classList.contains('boxed') ? ', boxed' : ''}   scrolled ${Math.round(scrollY)}${this.barred ? `, bar still there after ${this.vain}` : ''}\ntouched ${this.hit || 'nothing yet'}`;
   }
 
   /** Tells the chart what the plates cover, so names and markers stay clear of them. */
   measure() {
     const g = this.game, W = this.hud.root.clientWidth, H = this.hud.root.clientHeight, shape = [this.on, g.menu, g.arm, !!g.aimed, g.target !== null, this.el.className, this.hud.orders.className, $(this.el, '.alarm').className, this.cls, W, H].join(); if (shape === this.shape) return; this.shape = shape;
     const box = (/** @type {Element} */ n) => { const r = n.getBoundingClientRect(); return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }; }, big = (/** @type {{ x0: number, x1: number }} */ r) => r.x1 > r.x0;
-    g.plates = this.on && !g.menu ? [...this.cards.map((c) => c.el), $(this.el, '.engine'), ...this.keys.map((k) => k.el), $(this.el, '.crewbox'), $(this.hand, '.launch'), this.hud.orders, this.hud.clock, $(this.el, '.alarm')].map(box).filter(big) : [];
-    const left = Math.max(0, ...g.plates.filter((r) => r.x1 < W * 0.5).map((r) => r.x1));
-    g.room = this.on ? { l: left, t: 44, r: W - $(this.el, '.side').getBoundingClientRect().right, b: H - $(this.el, '.ships').getBoundingClientRect().bottom } : { l: 0, t: 52, r: 0, b: g.panel };
+    this.hud.root.style.setProperty('--tick', `${this.hud.clock.offsetWidth}px`);
+    const low = [$(this.el, '.ships'), $(this.el, '.knots'), $(this.el, '.engine')].map(box).filter(big), last = this.cards[this.cards.length - 1]?.el.getBoundingClientRect().bottom || H;
+    g.plates = this.on && !g.menu ? [...low, ...[$(this.el, '.grid'), $(this.el, '.crewbox'), $(this.hand, '.launch'), this.hud.orders, this.hud.clock, $(this.el, '.alarm')].map(box).filter(big)] : [];
+    g.room = this.on ? { l: Math.max(0, ...low.map((r) => r.x1)), t: this.hud.clock.getBoundingClientRect().bottom + 2, r: W - $(this.el, '.side').getBoundingClientRect().right, b: H - last } : { l: 0, t: 52, r: 0, b: g.panel };
   }
 
   // ---- what is on the plates
@@ -139,10 +192,11 @@ export class Pad {
 
   refresh() {
     const g = this.game, units = g.session.latest?.units ?? [], u = g.lead; if (!this.dealt && units.length) this.deal(units);
-    const mode = g.aimed ? 'aiming' : g.foe ? 'choosing' : ''; if (mode !== this.mode) { this.mode = mode; for (const m of ['aiming', 'choosing']) for (const n of [this.el, this.hand]) flag(n, m, m === mode); if (mode) flag(this.el, 'more', false); }
+    const mode = g.aimed ? 'aiming' : g.foe ? 'choosing' : ''; if (mode !== this.mode) { this.mode = mode; for (const m of ['aiming', 'choosing']) for (const n of [this.el, this.hand]) flag(n, m, m === mode); if (mode) { flag(this.el, 'more', false); this.dial(false); } }
     if (this.on) {
       if (u && u.cls !== this.cls) this.dress(/** @type {ShipClass} */ (u.cls));
-      for (const c of this.cards) this.card(c, g.units.find((o) => o.id === c.id)); if (u) { this.engine(u); this.weapons(u); this.crew(u); } this.alarm();
+      for (const c of this.cards) this.card(c, g.units.find((o) => o.id === c.id)); if (u) { this.engine(u); this.weapons(u); this.crew(u); } this.alarm(); this.slack();
+      const n = this.pace(); text(this.gear, n < 1 ? '¼×' : `${n}×`); flag(this.gear, 'on', n > 1);
     }
     if (g.foe) this.offer(g.foe); if (g.aimed) this.ready();
     const hint = !g.touch ? '' : g.aimed ? 'Drag the handles or tap the sea.' : g.arm ? HINT[g.arm] : g.fish !== null ? 'Tap where the torpedo should go.' : ''; text($(this.hand, '.hint'), hint);
@@ -157,9 +211,16 @@ export class Pad {
   }
   /** @param {UnitView} u */
   engine(u) {
-    if (u.id !== this.helm) { this.helm = u.id; this.drum.swap(u.level); } else this.drum.show(u.level, performance.now()); text($(this.el, '[data-kn]'), String(Math.round(u.v / KNOT)));
-    const din = /** @type {HTMLElement} */ ($(this.el, '.din')); /** @type {HTMLElement} */ (din.firstElementChild).style.width = `${Math.round(u.heard * 100)}%`; flag(din, 'loud', u.heard > 0.64);
+    if (u.id !== this.helm) { this.helm = u.id; this.drum.swap(u.level); } else this.drum.show(u.level, performance.now()); text($(this.el, '.slot'), this.drum.names[this.drum.to]);
+    for (const n of this.el.querySelectorAll('[data-kn]')) text(n, String(Math.round(u.v / KNOT)));
+    for (const din of this.el.querySelectorAll('.din')) { /** @type {HTMLElement} */ (din.firstElementChild).style.width = `${Math.round(u.heard * 100)}%`; flag(din, 'loud', u.heard > 0.64); }
   }
+  /** Opens the drum for the engine order. It closes by itself once an order is given, or when nobody turns it. @param {boolean} on */
+  dial(on) { flag(this.el, 'rolling', on); this.until = performance.now() + 4000; }
+  /** How fast the game runs, or will in a moment. */
+  pace() { const now = this.game.session.latest?.scale ?? 1; if (this.geared && (now === this.geared.n || performance.now() > this.geared.until)) this.geared = null; return this.geared?.n ?? now; }
+  /** The next speed: normal, double, four times, and back to normal. */
+  shift() { const g = this.game, n = this.pace(), next = n < 1 || n >= 4 ? 1 : n * 2; this.geared = { n: next, until: performance.now() + 1500 }; g.rate = null; g.session.pause(false); g.session.speed(next); this.hud.refresh(); }
   /** @param {UnitView} u */
   weapons(u) {
     const g = this.game;
@@ -207,7 +268,7 @@ export class Pad {
     text($(this.el, '.file span'), [where, how].filter(Boolean).join('\n'));
   }
   /** Keeps the wheel on its enemy and the drum rolling. Runs every frame. @param {number} dt */
-  place(dt) { if (this.on) this.drum.tick(dt); const h = this.game.hub(); if (!h) return; /** @type {HTMLElement} */ ($(this.hand, '.wheel')).style.transform = `translate(${h.x}px, ${h.y}px)`; }
+  place(dt) { if (this.on) { const now = performance.now(); this.drum.tick(dt); if (this.drum.held) this.until = Math.max(this.until, now + 1200); else if (now > this.until && this.el.classList.contains('rolling')) this.dial(false); } const h = this.game.hub(); if (!h) return; /** @type {HTMLElement} */ ($(this.hand, '.wheel')).style.transform = `translate(${h.x}px, ${h.y}px)`; }
   /** @param {Answer} a */
   answer(a) { const c = this.game.foe; if (c) this.game.reply(a, c); this.hud.refresh(); }
   /** The launch plate. */
@@ -220,13 +281,13 @@ export class Pad {
   // ---- fingers on the plates
 
   /** Puts away what lies open over the sea, and says whether there was anything. A tap that does this gives no order. */
-  shut() { const crew = this.el.classList.contains('more'), goals = this.hud.orders.classList.contains('open'); flag(this.el, 'more', false); flag(this.hud.orders, 'open', false); return crew || goals; }
+  shut() { const open = this.el.classList.contains('more') || this.el.classList.contains('rolling') || this.hud.orders.classList.contains('open'); flag(this.el, 'more', false); flag(this.el, 'rolling', false); flag(this.hud.orders, 'open', false); return open; }
 
   /** @param {MouseEvent} e */
   press(e) {
     const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')), g = this.game; if (!b || performance.now() - this.pulled < 500) return; const d = b.dataset;
     if (d.more === undefined && !b.closest('.crewbox, .ships')) this.shut();
-    if (d.more !== undefined) this.el.classList.toggle('more');
+    if (d.more !== undefined) { this.dial(false); this.el.classList.toggle('more'); } else if (d.helm !== undefined) this.dial(true);
     else if (d.job) g.delegate(/** @type {Station} */ (d.job));
     else if (d.alarm !== undefined) { const t = threat(g.units, g.session.weapons); if (t) { const f = frame(t.at, t.unit, g.view.goal.H); g.view.lookAt(f.x, f.z, f.H); } }
     else if (d.answer) { const a = this.answers.find((o) => o.id === d.answer); if (a) this.answer(a); return; }
@@ -237,46 +298,67 @@ export class Pad {
 
   /** Pulling a button of missiles sends more of them. @param {Element} box @param {string} sel @param {(from: { x: number, y: number }, x: number, y: number) => number} far how far it is pulled @param {(x: number, y: number) => void} done */
   bindPull(box, sel, far, done) {
-    /** @type {{ x: number, y: number, n: number, moved: boolean, pulled: boolean } | null} */
-    let from = null;
-    const at = (/** @type {Event} */ e) => /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest(sel));
-    box.addEventListener('pointerdown', (ev) => { const e = /** @type {PointerEvent} */ (ev), b = at(e), u = this.game.picked.find((o) => o.missiles); if (!b || !u || b.classList.contains('off')) return; from = { x: e.clientX, y: e.clientY, n: this.game.salvo(u), moved: false, pulled: false }; b.setPointerCapture(e.pointerId); });
+    const at = (/** @type {Event} */ e) => /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest(sel)), mine = (/** @type {PointerEvent} */ e) => (this.pull?.id === e.pointerId ? this.pull : null);
+    // With another finger on the glass it is a pinch that happens to touch the button.
+    box.addEventListener('pointerdown', (ev) => { const e = /** @type {PointerEvent} */ (ev), b = at(e), u = this.game.picked.find((o) => o.missiles); if (!b || !u || b.classList.contains('off') || this.touches.size > 1) return; this.pull = { id: e.pointerId, x: e.clientX, y: e.clientY, n: this.game.salvo(u), moved: false, pulled: false }; b.setPointerCapture(e.pointerId); });
     box.addEventListener('pointermove', (ev) => {
-      const e = /** @type {PointerEvent} */ (ev), u = this.game.picked.find((o) => o.missiles); if (!from || !u) return; from.moved ||= Math.hypot(e.clientX - from.x, e.clientY - from.y) > 12; if (!from.moved) return;
+      const e = /** @type {PointerEvent} */ (ev), from = mine(e), u = this.game.picked.find((o) => o.missiles); if (!from || !u) return; from.moved ||= Math.hypot(e.clientX - from.x, e.clientY - from.y) > 12; if (!from.moved) return;
       const n = from.n + Math.trunc(far(from, e.clientX, e.clientY) / NOTCH), by = clamp(n, 1, u.missiles) - this.game.salvo(u); if (by) { from.pulled = true; this.game.changeSalvo(by); navigator.vibrate?.(6); this.hud.refresh(); }
     });
-    box.addEventListener('pointerup', (ev) => { const e = /** @type {PointerEvent} */ (ev), f = from; from = null; if (f?.pulled) { this.pulled = performance.now(); done(e.clientX, e.clientY); } });
-    box.addEventListener('pointercancel', () => { from = null; });
+    box.addEventListener('pointerup', (ev) => { const e = /** @type {PointerEvent} */ (ev), f = mine(e); if (!f) return; this.pull = null; if (f.pulled) { this.pulled = performance.now(); done(e.clientX, e.clientY); } });
+    box.addEventListener('pointercancel', (ev) => { if (mine(/** @type {PointerEvent} */ (ev))) this.pull = null; });
   }
   /**
    * Presses buttons from the touch itself. A browser only sends its own click for one clean tap: not while another
-   * finger rests on the glass, and not when the finger slips a little.
+   * finger rests on the glass, and not when the finger slips a little. A finger that drags on from a button gives it up
+   * and moves the view, so the plates are never in the way of a pinch.
    */
   bindTaps() {
-    /** @type {Map<number, HTMLElement>} */
-    const down = new Map(); let tapped = -1e9; const root = this.hud.root;
+    const down = this.down, root = this.hud.root; let tapped = -1e9;
     const near = (/** @type {HTMLElement} */ b, /** @type {PointerEvent} */ e) => { const r = b.getBoundingClientRect(); return Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom)); };
     /** Sheets and the sliders scroll or drag, there the browser's click is right. @returns {HTMLElement | null} @param {PointerEvent} e */
     const under = (e) => {
-      const t = /** @type {Element} */ (e.target); if (e.pointerType === 'mouse' || t.closest('.sheet, .mixer label')) return null;
+      const t = /** @type {Element} */ (e.target); if (t.closest('.sheet, .mixer label')) return null;
       // Between two buttons, or between a button and the edge of the screen, the nearer one is meant.
-      const box = t.closest('.grid, .ships'); if (box && box === t) return [.../** @type {NodeListOf<HTMLElement>} */ (box.querySelectorAll('button'))].sort((a, b) => near(a, e) - near(b, e))[0] ?? null;
+      const box = t.closest('.grid, .ships, .clock'), all = box ? [.../** @type {NodeListOf<HTMLElement>} */ (box.querySelectorAll('button'))].filter((b) => b.offsetWidth) : []; if (box && !t.closest('button')) { const b = all.sort((p, q) => near(p, e) - near(q, e))[0]; return b && near(b, e) < REACH ? b : null; }
       return t.closest('button, .orders, .turn');
     };
-    root.addEventListener('pointerdown', (e) => { const b = under(e); this.hit = `${b ? (b.textContent || b.ariaLabel || '').trim().slice(0, 14) : /** @type {Element} */ (e.target).id || /** @type {Element} */ (e.target).getAttribute('class')} at ${Math.round(e.clientX)}, ${Math.round(e.clientY)}`; if (!b) return; down.set(e.pointerId, b); flag(b, 'down', true); });
-    const lift = (/** @type {PointerEvent} */ e, /** @type {boolean} */ press) => { const b = down.get(e.pointerId); if (!b) return; down.delete(e.pointerId); flag(b, 'down', false); if (!press) return; tapped = performance.now(); if (near(b, e) < REACH && b.isConnected) b.click(); };
+    const up = (/** @type {PointerEvent} */ e) => { this.touches.delete(e.pointerId); };
+    addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') return; this.touches.add(e.pointerId); if (this.touches.size > 1) this.pull = null; }, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+    root.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') return; const b = under(e), t = /** @type {Element} */ (e.target), through = this.on && !this.game.menu && !t.closest('.sheet, .mixer, .engine, .turn');
+      this.hit = `${b ? (b.textContent || b.ariaLabel || '').trim().slice(0, 14) : t.id || t.getAttribute('class')} at ${Math.round(e.clientX)}, ${Math.round(e.clientY)}`; if (!b && !through) return; down.set(e.pointerId, { b, x: e.clientX, y: e.clientY, through }); if (b) flag(b, 'down', true);
+    });
+    root.addEventListener('pointermove', (e) => { const d = down.get(e.pointerId); if (d?.through && this.pull?.id !== e.pointerId && Math.hypot(e.clientX - d.x, e.clientY - d.y) > (this.touches.size > 1 ? PINCH : REACH)) this.pass(e); });
+    const lift = (/** @type {PointerEvent} */ e, /** @type {boolean} */ press) => { const b = this.drop(e.pointerId); if (!b || !press) return; tapped = performance.now(); if (near(b, e) < REACH && b.isConnected) b.click(); };
     root.addEventListener('pointerup', (e) => lift(e, true)); root.addEventListener('pointercancel', (e) => lift(e, false));
     // The browser's click for the same touch comes right after.
     root.addEventListener('click', (e) => { if (e.isTrusted && performance.now() - tapped < 600 && !/** @type {Element} */ (e.target).closest('.sheet, .mixer label')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   }
+  /** Forgets a finger on a plate, and gives back the button it was on. @param {number} id */
+  drop(id) { const d = this.down.get(id); if (!d) return null; this.down.delete(id); clearTimeout(this.timer); if (d.b) flag(d.b, 'down', false); return d.b; }
+  /** Hands a finger from a plate over to the sea, as if it had come down there. The sea keeps it from then on. @param {PointerEvent} e */
+  pass(e) {
+    const d = this.down.get(e.pointerId), sea = document.getElementById('sea'); if (!d || !sea) return; this.drop(e.pointerId);
+    const as = (/** @type {string} */ type, /** @type {number} */ clientX, /** @type {number} */ clientY) => sea.dispatchEvent(new PointerEvent(type, { pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: e.isPrimary, clientX, clientY, buttons: 1, bubbles: true, cancelable: true }));
+    as('pointerdown', d.x, d.y); as('pointermove', e.clientX, e.clientY);
+  }
   /** Holding a card adds its vessel to the selection, or takes it out. */
   bindCards() {
-    const box = $(this.el, '.ships'); let timer = 0; const stop = () => clearTimeout(timer);
+    const box = $(this.el, '.ships');
     box.addEventListener('pointerdown', (e) => {
-      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-unit]')); if (!b) return; const id = Number(b.dataset.unit), g = this.game; stop();
-      timer = window.setTimeout(() => { this.pulled = performance.now() + 1e4; navigator.vibrate?.(12); const on = g.selected.includes(id); if (!on) g.select([id], true); else if (g.selected.length > 1) g.select(g.selected.filter((o) => o !== id)); this.hud.refresh(); }, 380);
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-unit]')); if (!b) return; const id = Number(b.dataset.unit), g = this.game; clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => { this.pulled = performance.now() + 1e4; navigator.vibrate?.(12); const on = g.selected.includes(id); if (!on) g.select([id], true); else if (g.selected.length > 1) g.select(g.selected.filter((o) => o !== id)); this.hud.refresh(); }, 380);
     });
-    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) box.addEventListener(type, () => { stop(); if (this.pulled > performance.now()) this.pulled = performance.now(); });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) box.addEventListener(type, () => { clearTimeout(this.timer); if (this.pulled > performance.now()) this.pulled = performance.now(); });
+  }
+  /** Holding the speed opens the drum under the finger, which rolls it right away. */
+  bindHelm() {
+    const plate = $(this.el, '.engine');
+    $(this.el, '.knots').addEventListener('pointerdown', (ev) => {
+      const { pointerId: id, clientY: y } = /** @type {PointerEvent} */ (ev); clearTimeout(this.timer); if (this.touches.size > 1) return;
+      this.timer = window.setTimeout(() => { if (!this.down.has(id)) return; this.drop(id); this.dial(true); plate.setPointerCapture(id); this.drum.press(id, y, performance.now()); navigator.vibrate?.(12); }, 220);
+    });
   }
 }
 

@@ -218,11 +218,10 @@ export class Overlay {
     this.text(`${km(len)} km`, lx, s.y - 12, { bold: true }); if (m.h !== null) this.text(`Heading ${pad3(bearing(m.h))}°`, lx, s.y + 4, { alpha: 0.85 });
   }
 
+  /** Whether words fit here without landing on others. If so the place is taken. @param {number} x @param {number} y */
+  clear(x, y) { if (this.labels.some((l) => Math.abs(l.x - x) < 70 && Math.abs(l.y - y) < 14)) return false; this.labels.push({ x, y }); return true; }
   /** Skips a name that would land on another one. @param {string} s @param {number} x @param {number} y @param {boolean} on @param {CanvasTextAlign} align */
-  name(s, x, y, on, align) {
-    if (this.labels.some((l) => Math.abs(l.x - x) < 70 && Math.abs(l.y - y) < 14)) return;
-    this.labels.push({ x, y }); this.text(s, x, y, { align, bold: on, alpha: on ? 1 : 0.78 });
-  }
+  name(s, x, y, on, align) { const fits = this.clear(x, y); if (fits) this.text(s, x, y, { align, bold: on, alpha: on ? 1 : 0.78 }); return fits; }
 
   /** @param {UnitView} u */
   vessel(u) {
@@ -236,11 +235,11 @@ export class Overlay {
       if (on) { c.beginPath(); c.arc(top.x, top.y, 17, 0, TAU); this.stroke(WHITE, 1.25, 0.9); }
       c.restore();
     }
-    if (!spec.sub && !dive && this.inside(top)) { const y = top.y + Math.max(20, px * 0.13 + 14) + (small > 0 ? 10 : 0); this.name(u.name, top.x, y, on, 'center'); }
+    let named = true; if (!spec.sub && !dive && this.inside(top)) { const y = top.y + Math.max(20, px * 0.13 + 14) + (small > 0 ? 10 : 0); named = this.name(u.name, top.x, y, on, 'center'); }
     const mate = on ? g.units.find((o) => o.id === u.leader) : undefined; if (mate) { this.trace([u, mate]); this.stroke(WHITE, 1, 0.4, [1.5, 5]); }
     if (!dive && this.inside(top)) {
       const y = top.y + (spec.sub ? small > 0.5 ? 45 : 34 : Math.max(20, px * 0.13 + 14) + (small > 0 ? 10 : 0) + 15), x = spec.sub && small <= 0.5 ? top.x + 13 : top.x, align = x === top.x ? 'center' : 'left';
-      if (u.dodging) this.text('Dodging', x, y, { align, size: 11, bold: true, color: RED });
+      if (u.dodging) { if (named && this.clear(x, y)) this.text('Dodging', x, y, { align, size: 11, bold: true, color: RED }); }
       else if (hot && !on && g.selected.length && !spec.sub) this.text('Right click to follow', x, y, { align, size: 11, alpha: 0.85 });
     }
     if (u.gunAt) { this.ring(u.gunAt.x, u.gunAt.z, 45); this.stroke(RED, 1.25, 0.9, [4, 4]); }
@@ -257,8 +256,10 @@ export class Overlay {
     if (!open) {
       if (small < 1 && body.y - top.y > 5) { c.beginPath(); c.moveTo(top.x, top.y + 5); c.lineTo(top.x, body.y); this.stroke(WHITE, 1, 0.75 * (1 - small)); }
       const label = u.depth < 2 ? u.name : `${u.name}  −${Math.round(u.depth)} m`;
-      if (!this.inside(top)) return; if (small > 0.5) this.name(label, top.x, top.y + 30, on, 'center'); else this.name(label, top.x + 13, top.y + 4, on, 'left');
-      if (Math.abs(u.depthOrder - u.depth) > 3) this.text(`→ −${Math.round(u.depthOrder)} m`, small > 0.5 ? top.x : top.x + 13, small > 0.5 ? top.y + 45 : top.y + 19, { align: small > 0.5 ? 'center' : 'left', size: 11, alpha: 0.75 });
+      // Words that would run in under the buttons of a phone stand on the other side of the mark.
+      const back = covered({ x: top.x + 95, y: top.y }, g.plates), x = small > 0.5 ? top.x : top.x + (back ? -13 : 13), align = small > 0.5 ? 'center' : back ? 'right' : 'left';
+      if (!this.inside(top)) return; this.name(label, x, top.y + (small > 0.5 ? 30 : 4), on, align);
+      if (Math.abs(u.depthOrder - u.depth) > 3) this.text(`→ −${Math.round(u.depthOrder)} m`, x, top.y + (small > 0.5 ? 45 : 19), { align, size: 11, alpha: 0.75 });
       return;
     }
     const max = UNITS[u.cls].maxDepth, floor = g.floor(u), y = (/** @type {number} */ d) => top.y + d * k, want = dive && g.diving ? g.diving.depth : u.depthOrder;

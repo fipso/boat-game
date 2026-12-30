@@ -58,10 +58,16 @@ export function aside(p, mid, plates, gap = 14) {
 }
 /** Where to look so that a threat and the vessel it is coming for are both in view, and from how high. @param {Vec2} a @param {Vec2} b @param {number} H now */
 export const frame = (a, b, H) => ({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, H: Math.min(Math.max(H, dist(a, b) * 2.2), 9000) });
+/**
+ * Whether the browser already keeps the page out of the notch. Chrome on iPhones does, and still tells the page to stay
+ * clear of it, so the plates would do so twice. A bar beside the page is never as wide as a notch on both sides.
+ * @param {number} width of the page @param {{ width: number, height: number }} screen @param {number} notch how wide the browser says it is
+ */
+export const boxed = (width, screen, notch) => notch > 0 && Math.max(screen.width, screen.height) - width >= notch * 2 - 1;
 /** Where to look at the start, so the vessels stand between the thumb plates and as large as they can. @param {Vec2[]} group @param {{ width: number, height: number }} screen */
 export function opening(group, { width, height }) {
   const span = (/** @type {number[]} */ v) => ({ mid: (Math.min(...v) + Math.max(...v)) / 2, len: Math.max(...v) - Math.min(...v) }), x = span(group.map((u) => u.x)), z = span(group.map((u) => u.z));
   // Pixels the plates take on each side, and metres that stay free around the outermost vessels.
-  const l = 230, r = 160, t = 50, b = 20, k = Math.min((width - l - r) / (x.len + 240), (height - t - b) / (z.len + 150)), H = Math.min(Math.max(height / k, 440), 1600), m = H / height;
+  const l = 194, r = 146, t = 58, b = 16, k = Math.min((width - l - r) / (x.len + 240), (height - t - b) / (z.len + 150)), H = Math.min(Math.max(height / k, 440), 1600), m = H / height;
   return { x: x.mid - ((l - r) / 2) * m, z: z.mid - ((t - b) / 2) * m, H };
 }
