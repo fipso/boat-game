@@ -1,22 +1,27 @@
 import { SPEED_LEVELS, UNITS } from '../shared/config.js';
 import { clamp, dist, headingTo } from '../shared/math.js';
+import { bindTouch } from './touch.js';
 /** @import { Game } from './game.js' */
 /** @import { UnitView, Vec2 } from '../shared/types.js' */
 
 /**
  * Mouse first. Left selects, pans and dives; right sails and attacks; the wheel zooms to the cursor.
- * @param {HTMLElement} el @param {Game} game @param {{ help: () => void, pause: () => void }} ui
+ * Fingers and pens go to `touch.js`.
+ * @param {HTMLElement} el @param {Game} game @param {{ help: () => void, pause: () => void, shut: () => boolean }} ui
  */
 export function bindInput(el, game, ui) {
   const view = game.view;
   /** @type {{ kind: 'pan' | 'unit' | 'dive' | 'box' | 'aim' | 'move', x: number, y: number, ground: Vec2, unit?: UnitView, moved: boolean } | null} */
   let drag = null;
-  const keys = new Set();
+  const keys = new Set(), touch = bindTouch(el, game, ui), finger = (/** @type {PointerEvent} */ e) => e.pointerType === 'touch' || e.pointerType === 'pen';
+  addEventListener('pointerdown', (e) => { game.touch = finger(e); }, true);
 
   el.addEventListener('contextmenu', (e) => e.preventDefault());
   el.addEventListener('pointerleave', () => { game.mouse.over = false; });
   el.addEventListener('pointerdown', (e) => {
     if (game.menu) return;
+    if (finger(e)) { touch.down(e); return; }
+    game.target = null; if (game.aimed) { game.disarm(); return; }
     el.setPointerCapture(e.pointerId);
     const x = e.clientX, y = e.clientY, ground = view.ground(x, y); Object.assign(game.mouse, { x, y, over: true }); view.grab = ground;
     if (e.button === 1) { e.preventDefault(); drag = { kind: 'pan', x, y, ground, moved: true }; return; }
@@ -44,6 +49,7 @@ export function bindInput(el, game, ui) {
   });
 
   el.addEventListener('pointermove', (e) => {
+    if (finger(e)) { touch.move(e); return; }
     const x = e.clientX, y = e.clientY; Object.assign(game.mouse, { x, y, over: true });
     if (!drag) { const u = game.menu ? undefined : game.unitAt(x, y); el.style.cursor = game.arm ? 'crosshair' : !game.menu && game.heloAt(x, y) ? 'pointer' : u && UNITS[u.cls].sub ? 'ns-resize' : u || game.contactAt(x, y) ? 'pointer' : 'default'; return; }
     if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) > 5) {
@@ -59,20 +65,19 @@ export function bindInput(el, game, ui) {
   });
 
   const finish = (/** @type {PointerEvent} */ e) => {
+    if (finger(e)) { touch.up(e); return; }
     const d = drag; drag = null; view.grab = null; if (!d) return;
     if (d.kind === 'unit' && d.unit && !d.moved) game.select([d.unit.id], e.shiftKey);
-    else if (d.kind === 'dive' && game.diving) {
-      const { id, depth } = game.diving, group = game.selected.includes(id) ? game.picked.filter((u) => UNITS[u.cls].sub).map((u) => u.id) : [id];
-      for (const unit of group) game.session.order({ type: 'depth', unit, depth }); game.diving = null;
-    } else if (d.kind === 'box' && game.box) {
+    else if (d.kind === 'dive') game.commitDive();
+    else if (d.kind === 'box' && game.box) {
       const b = game.box, inside = game.units.filter((u) => { const p = view.project(u.x, 0, u.z); return p.x > Math.min(b.x0, b.x1) && p.x < Math.max(b.x0, b.x1) && p.y > Math.min(b.y0, b.y1) && p.y < Math.max(b.y0, b.y1); });
       if (inside.length) game.select(inside.map((u) => u.id)); game.box = null;
     } else if (d.kind === 'aim') game.fire(e.clientX, e.clientY, e.shiftKey);
     else if (d.kind === 'move') game.commitMove();
   };
   el.addEventListener('pointerup', finish);
-  el.addEventListener('pointercancel', () => { drag = view.grab = null; game.diving = game.box = game.moving = game.pinned = null; });
-  el.addEventListener('dblclick', (e) => { const u = game.unitAt(e.clientX, e.clientY); if (u && !game.arm) view.closeUp(u); });
+  el.addEventListener('pointercancel', (e) => { if (finger(e)) { touch.lose(); return; } drag = view.grab = null; game.diving = game.box = game.moving = game.pinned = null; });
+  el.addEventListener('dblclick', (e) => { const u = game.unitAt(e.clientX, e.clientY); if (u && !game.arm && !game.touch) view.closeUp(u); });
   el.addEventListener('wheel', (e) => { e.preventDefault(); if (!game.menu) view.zoomAt(Math.exp(clamp(e.deltaY * (e.deltaMode === 1 ? 24 : 1), -240, 240) * 0.0016), e.clientX, e.clientY); }, { passive: false });
 
   addEventListener('keydown', (e) => {
@@ -90,12 +95,13 @@ export function bindInput(el, game, ui) {
     else if (k === '+' || k === '=' || k === '-') for (const u of game.helms) game.session.order({ type: 'speed', unit: u.id, level: clamp(u.level + (k === '-' ? -1 : 1), 0, SPEED_LEVELS.length - 1) });
     else if (k === 'c') { const u = game.lead; if (u) view.visit(u); }
     else if (k === ' ') { e.preventDefault(); ui.pause(); } else if (k === 'h') ui.help();
-    else if (k === 'escape') { if (game.arm) game.disarm(); else { game.moving = null; drag = null; game.plans = []; } }
+    else if (k === 'escape') { if (game.target !== null) game.target = null; else if (game.arm) game.disarm(); else { game.moving = null; drag = null; game.plans = []; } }
   });
   addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
 
   /** Arrow keys glide over the chart. @param {number} dt */
   return (dt) => {
+    touch.tick();
     const v = view.goal.H * 0.9 * dt, dx = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0), dz = (keys.has('ArrowDown') ? 1 : 0) - (keys.has('ArrowUp') ? 1 : 0);
     if (dx || dz) view.lookAt(view.goal.x + dx * v, view.goal.z + dz * v);
   };

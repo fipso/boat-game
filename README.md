@@ -45,6 +45,8 @@ npm test           # simulation and server tests
 
 ## Controls
 
+Mouse and keyboard:
+
 | | |
 | --- | --- |
 | Left click | Select a vessel, Shift adds more |
@@ -59,6 +61,22 @@ npm test           # simulation and server tests
 | + and − | Engine order. Slow is quiet |
 | Space, H | Pause, full list of controls |
 
+Phones and tablets, held sideways:
+
+| | |
+| --- | --- |
+| Tap a ship | Select it. Hold its card on the left to select several |
+| Tap the sea | Sail there right away |
+| Press the sea, then pull | Sail there and set the final heading |
+| Tap an enemy | Opens a wheel with everything that can reach it. Pull the missile outwards to send several |
+| Torpedo | Drag the two handles, then press Launch. The campaign runs at a quarter of the speed meanwhile |
+| Pull a submarine | Down to dive, up to surface |
+| Drag, pinch | Move the view, zoom |
+| Double tap a ship | Fly in close |
+| Tap with two fingers | Pause |
+
+A second finger takes back whatever the first one was doing. On a phone the group follows its first ship from the start.
+
 ## Layout
 
 - `server/` runs the match. `world.js` holds the state and checks every order, `sensors.js` decides what each side may know, `weapons.js` and `ai.js` do the rest. `crew.js` is the player's own crews: attack, sonar, dodge and follow, each switched on per vessel. The campaign runs it in a web worker (`worker.js`), online runs the same code in Node (`index.js`).
@@ -66,6 +84,7 @@ npm test           # simulation and server tests
 - A ping is heard twice as far as it finds anything. One listener gets the bearing and a rough distance, listeners whose bearings cross get a position, and the thermal layer shortens both ways. The numbers are `PING` in `shared/config.js`, the rule is `overhear` in `server/sensors.js`. The helicopter's sonar follows the same rule and never gives away the ship.
 - `server/helo.js` flies the helicopter of a vessel with a `pad` in its spec. In the air it is a weapon, not a vessel: the player only says where, the crew lowers the sonar, hunts within `HELO.search` of that place and drops light torpedoes. Its level is `CREW.helo`. The towed sonar (`tow` in the spec, `TOW` in `shared/config.js`) is in `world.js` and listens through `sense` in `sensors.js`. Both hang below the thermal layer.
 - `client/` draws snapshots and sends orders. It never decides an outcome. `overlay.js` strokes only the part of a line that is on screen: zoomed in, a dashed course runs for hundreds of thousands of pixels.
+- `client/input.js` is mouse and keyboard. Fingers go to `client/touch.js`, which turns what `fingers.js` recognises (tap, press, drag, pinch) into the same orders. `client/hud/pad.js` is the layout for thumbs, and `thumbs.js` has the parts of it that work without a page. It replaces the console on touch screens. Add `?touch` to the address to see it on a desktop.
 - `client/view/` is the 3D picture. `islands.js` cuts land and plants into tiles so only what the camera sees is drawn, and close up it draws plants per 200 m patch, only the patches near the view; `foliage.js` has the plant and rock shapes in three levels of detail, `drift.js` the leaves in the air. `WIND` in `glsl.js` is the breeze they all share.
 - `client/meter.js` lowers the resolution when the graphics card can't keep up. Press F3 in the game, or open it with `?perf`, to see frame times and which card the browser uses.
 - `client/view/ships.js` builds the vessels in code from the pieces in `parts.js`. Launch cells, tubes and buoys are counted from the unit specs, so what you see on deck is what the ship carries. Weapons are nearly white with amber lines around them; keep that rule when adding parts, it is what makes them easy to spot.

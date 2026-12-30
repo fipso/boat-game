@@ -26,7 +26,7 @@ async function boot() {
   const terrain = createTerrain(welcome.map), sea = byId('sea'), view = new World3D(/** @type {HTMLCanvasElement} */ (sea), terrain);
   view.grain = GRAIN;
   const game = new Game(session, view, terrain), overlay = new Overlay(byId('ink'), game), sound = new Sound(game), hud = new Hud(byId('hud'), game, sound);
-  const glide = bindInput(sea, game, { help: () => hud.toggleHelp(), pause: () => hud.togglePause() });
+  const glide = bindInput(sea, game, { help: () => hud.toggleHelp(), pause: () => hud.togglePause(), shut: () => hud.pad.shut() });
 
   const meter = new Meter(view, () => view.resize(innerWidth, innerHeight, meter.scale));
   const fit = () => { meter.fit(); overlay.resize(innerWidth, innerHeight); hud.resize(); };
@@ -37,7 +37,7 @@ async function boot() {
   const group = (session.latest?.units ?? []).filter((u, _, all) => dist(u, all[0]) < 500), mid = { x: group.reduce((a, u) => a + u.x, 0) / group.length, z: group.reduce((a, u) => a + u.z, 0) / group.length };
   view.cam = { x: mid.x - 190, z: mid.z - 190, H: 1150 }; view.goal = { ...view.cam };
   session.pause(true);
-  hud.open(welcome.mission, () => { game.menu = false; session.pause(false); game.select([group[0].id]); view.lookAt(mid.x + 90, mid.z + 40, 900); }, welcome.canPause && setSail(welcome.mission.id));
+  hud.open(welcome.mission, () => { game.menu = false; session.pause(false); game.select([group[0].id]); view.lookAt(mid.x + 90, mid.z + 40, 900); if (hud.pad.on && session.latest && session.latest.time < 60) game.muster(session.latest.units); }, welcome.canPause && setSail(welcome.mission.id));
 
   let last = performance.now();
   /** @param {number} now */

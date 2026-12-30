@@ -74,7 +74,7 @@ export class Sound {
     };
     // Browsers only allow sound after the first click or key.
     const wake = () => { if (!this.ctx) { this.ctx = new AudioContext(); this.begin(); } if (this.ctx.state === 'suspended' && !document.hidden) void this.ctx.resume(); };
-    addEventListener('pointerdown', wake, true); addEventListener('keydown', wake, true);
+    for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, wake, true); // a finger only counts once it lifts
     document.addEventListener('visibilitychange', () => { if (this.ctx) void (document.hidden ? this.ctx.suspend() : this.ctx.resume()); });
   }
 
@@ -183,7 +183,7 @@ export class Sound {
 
   look() {
     const g = this.game, d = g.diving;
-    return { picked: g.selected.join(), fish: g.fish, arm: g.arm, mode: g.mode, pattern: g.pattern, salvo: g.salvos.get(g.selected[0]) ?? 1, dive: d ? d.depth : null, contacts: new Set(g.session.contacts.map((c) => c.id)), goals: g.session.latest?.objectives.map((o) => o.state).join() ?? '', tubes: new Map(g.units.map((u) => [u.id, u.tubes.filter((t) => t >= 1).length])) };
+    return { picked: g.selected.join(), fish: g.fish, target: g.target, arm: g.arm, mode: g.mode, pattern: g.pattern, salvo: g.salvos.get(g.selected[0]) ?? 1, dive: d ? d.depth : null, contacts: new Set(g.session.contacts.map((c) => c.id)), goals: g.session.latest?.objectives.map((o) => o.state).join() ?? '', tubes: new Map(g.units.map((u) => [u.id, u.tubes.filter((t) => t >= 1).length])) };
   }
 
   /** @param {number} dt real seconds */
@@ -201,6 +201,7 @@ export class Sound {
     const g = this.game, fired = orders.some((o) => o.type === 'torpedo' || o.type === 'missile' || o.type === 'buoy' || o.type === 'gun' || o.type === 'helo');
     if (now.picked !== was.picked && now.picked) this.play('select', { gain: 0.42, rate: g.selected.length > 1 ? 1.335 : [1, 1.1225, 1.26][g.units.findIndex((u) => u.id === g.selected[0])] ?? 1 });
     if (now.fish !== was.fish && now.fish !== null) this.play('select', { gain: 0.42, rate: 1.5 });
+    if (now.target !== was.target && now.target !== null) this.play('select', { gain: 0.42, rate: 0.75 });
     if (now.arm !== was.arm) { if (now.arm) this.play('arm', { gain: 0.55, rate: { torpedo: 0.84, missile: 1, gun: 0.75, buoy: 1.19, helo: 1.335 }[now.arm] }); else if (!fired) this.play('disarm', { gain: 0.45 }); }
     else if (now.mode !== was.mode) this.play('toggle', { gain: 0.6, rate: { direct: 1.1, search: 1, wait: 0.88 }[now.mode] }); else if (now.pattern !== was.pattern) this.play('notch', { gain: 0.7 });
     if (now.salvo !== was.salvo && now.picked === was.picked) this.play('notch', { gain: 0.7, rate: 0.9 + 0.04 * now.salvo });

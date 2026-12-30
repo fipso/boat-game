@@ -1,57 +1,28 @@
+import './hud.css'; // first, so the phone styles can build on it
 import { CREW, KNOT, km, MISSILE, PING, SPEED_LEVELS, TOW, UNITS } from '../../shared/config.js';
 import { bearing, clamp } from '../../shared/math.js';
 import { after, campaign, open, victories, win } from '../campaign.js';
 import { SORTIE } from '../overlay.js';
+import { $, el, flag, ICON, MODE, PATTERN, rack, STATIONS, text } from './kit.js';
 import { layout } from './layout.js';
+import { Pad } from './pad.js';
 import { helicopter, profile } from './profiles.js';
-import './hud.css';
 /** @import { GameEvent, Objective, Posture, ShipClass, Station, TorpedoMode, UnitClass, UnitView, Welcome } from '../../shared/types.js' */
 /** @import { Mission } from '../../server/missions/index.js' */
 /** @import { Arm, Game } from '../game.js' */
 /** @import { Module } from './layout.js' */
 /** @import { Sound } from '../audio/sound.js' */
 
-/** @param {string} html @returns {HTMLElement} */
-function el(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return /** @type {HTMLElement} */ (t.content.firstElementChild); }
-/** @template {Element} T @param {ParentNode} root @param {string} sel @returns {T} */
-const $ = (root, sel) => { const n = root.querySelector(sel); if (!n) throw new Error(`Missing ${sel}`); return /** @type {T} */ (n); };
-/** @param {Element} n @param {string} s writes only on change, so the DOM stays quiet */
-const text = (n, s) => { if (n.textContent !== s) n.textContent = s; };
-/** @param {Element} n @param {string} cls @param {boolean} on */
-const flag = (n, cls, on) => { if (n.classList.contains(cls) !== on) n.classList.toggle(cls, on); };
-
-const ICON = {
-  direct: '<svg viewBox="0 0 18 12"><path d="M1 6h15M12 2l4 4-4 4"/></svg>',
-  search: '<svg viewBox="0 0 18 12"><path d="M1 9c2-9 4-9 5.500-3s3.500 6 5-0 3-5 5.500-3"/></svg>',
-  wait: '<svg viewBox="0 0 18 12"><circle cx="9" cy="6" r="2"/><path d="M4 2.500a6 6 0 0 0 0 7M14 2.500a6 6 0 0 1 0 7"/></svg>',
-  open: '<svg viewBox="0 0 15 15"><path d="M7.500 1.500l6 6-6 6-6-6z"/></svg>', done: '<svg viewBox="0 0 15 15"><path d="M2 8l4 4 7-9"/></svg>', failed: '<svg viewBox="0 0 15 15"><path d="M3 3l9 9M12 3l-9 9"/></svg>',
-  sound: '<svg viewBox="0 0 18 14"><path class="cone" d="M1 5h3l4-3.500v11L4 9H1z"/><path class="waves" d="M11 4.500a4 4 0 0 1 0 5M13.500 2.500a7 7 0 0 1 0 9"/><path class="cross" d="M11.500 4.500l5 5M16.500 4.500l-5 5"/></svg>',
-  back: '<svg viewBox="0 0 16 16"><path d="M5.500 3L2 6.500 5.500 10M2.500 6.500H10a4 4 0 0 1 0 8H7"/></svg>',
-  pause: '<svg viewBox="0 0 11 11"><path d="M1.500 0h3v11h-3zM6.500 0h3v11h-3z"/></svg>',
-};
-const many = (/** @type {number} */ n, /** @type {string} */ thing) => `${n} ${thing}${n > 1 ? 's' : ''}`;
-/**
- * The stations of a crew, in the order of their keys on the console.
- * @type {{ id: Station, name: string, key: string, icon: string, job: (sub: boolean) => string, skill: (level: number, sub: boolean) => string }[]}
- */
-const STATIONS = [
-  { id: 'attack', name: 'Attack', key: 'A', icon: '<circle cx="8" cy="8" r="4.500"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4"/>',
-    job: (sub) => (sub ? 'Fires torpedoes at known contacts. Missiles stay with you, because they give the boat away.' : 'Fires guns, missiles and torpedoes at known contacts.'),
-    skill: (n, sub) => { const s = CREW.attack[n - 1]; return `${sub ? '' : `${many(s.salvo, 'missile')} per ship, `}${many(s.fish, 'torpedo').replace('os', 'oes')} per submarine. Keeps ${Math.round(s.reserve * 100)}% of the stock for you.`; } },
-  { id: 'sonar', name: 'Sonar', key: 'S', icon: '<circle class="dot" cx="8" cy="13" r="1.500"/><path d="M4.500 9.500a5 5 0 0 1 7 0M1.800 6.500a8.800 8.800 0 0 1 12.400 0"/>',
-    job: () => 'Drops buoys around submarines. Pings only when a torpedo has already found you.',
-    skill: (n) => { const s = CREW.sonar[n - 1]; return `${many(s.count, 'buoy')} per contact${s.ping ? `, keeps pinging for ${s.ping} s` : ''}.`; } },
-  { id: 'dodge', name: 'Dodge', key: 'D', icon: '<path d="M4 14.500v-3.500c0-4 7-3 7-7.500M8 6l3-3.500 3 3.500"/>',
-    job: () => 'Steers clear of torpedoes, then goes back to the old course.', skill: (n) => `Reacts at ${km(CREW.dodge[n - 1].range)} km.` },
-  { id: 'follow', name: 'Follow', key: 'G', icon: '<path d="M8 1.500l2.500 5h-5zM3.500 9l2.500 5H1zM12.500 9l2.500 5h-5z"/>',
-    job: () => 'Keeps formation with another vessel. Right click a vessel to choose which. Any helm order leaves it.', skill: () => '' },
+/** The list of controls for fingers. */
+const TOUCH = [
+  ['Tap a ship', 'Select it. Hold its card to select several.'], ['Tap the sea', 'Sail there.'],
+  ['Press the sea, pull', 'Sail there and set the final heading.'], ['Tap an enemy', 'Open the wheel of weapons around it.'],
+  ['Pull the missile out', 'On the wheel or on its button, sends several at once.'], ['Pull a submarine', 'Down to dive, up to surface.'],
+  ['Drag, pinch', 'Move the view, zoom.'], ['Double tap a ship', 'Fly in close. The view sails along with it.'],
+  ['Torpedo', 'Drag both handles, then launch. Offline, time slows down.'], ['Press while armed', 'Shows where the shot goes. Let go to fire.'],
+  ['A second finger', 'Takes back what the first one was doing.'], ['Tap with two fingers', 'Pause. You can still give orders.'],
+  ['Press another ship', 'The selected vessels follow it.'], ['Crew', 'Radar, air defence, and what the crew does by itself.'],
 ];
-/** @type {Record<TorpedoMode, string>} */
-const MODE = { direct: 'Direct', search: 'Search', wait: 'Wait' };
-const PATTERN = { snake: 'Snaking', circle: 'Circling', spiral: 'Spiralling' };
-
-/** Rack of square cells, filled while loaded. @param {number} n @param {number} per @param {number} s */
-const rack = (n, per, s) => { const rows = Math.ceil(n / per), g = 3; return `<svg class="vls art" width="${per * (s + g)}" height="${rows * (s + g)}">${Array.from({ length: n }, (_, i) => `<rect x="${(i % per) * (s + g)}" y="${Math.floor(i / per) * (s + g)}" width="${s}" height="${s}"/>`).join('')}</svg>`; };
 
 /** The console, objectives, log and screens. Reads the game every tenth of a second and never holds state of its own. */
 export class Hud {
@@ -70,11 +41,11 @@ export class Hud {
       <div class="arms"></div></div></div>`);
     this.orders = el('<section class="orders glass"><h1></h1><ul></ul></section>');
     this.log = el('<div class="log up glass" role="log" aria-live="polite"></div>');
-    this.clock = el(`<div class="clock"><b>00:00</b><div class="rate"><button data-rate="0" aria-label="Pause">${ICON.pause}</button><button data-rate="1">1×</button><button data-rate="2">2×</button><button data-rate="4">4×</button></div><button class="speaker" data-sound aria-label="Sound" aria-expanded="false">${ICON.sound}</button></div>`);
+    this.clock = el(`<div class="clock"><b>00:00</b><div class="rate"><button data-rate="0" aria-label="Pause">${ICON.pause}</button><button class="crawl" data-rate="0.25" aria-label="Quarter speed">¼×</button><button data-rate="1">1×</button><button data-rate="2">2×</button><button data-rate="4">4×</button></div><button class="speaker" data-sound aria-label="Sound" aria-expanded="false">${ICON.sound}</button></div>`);
     this.mixer = el(`<div class="mixer" role="group" aria-label="Sound"><div>${[['music', 'Music'], ['effects', 'Effects']].map(([k, n]) => `<label><span>${n}</span><input type="range" min="0" max="100" step="1" data-mix="${k}"><output class="num"></output></label>`).join('')}<button class="switch" data-mute role="switch"><span>Sound <span class="key">M</span></span><i class="rocker"></i></button></div></div>`);
-    this.pausedNote = el('<div class="paused glass">Paused. You can still give orders.<div><button data-restart>Start over</button><button data-missions>All missions</button></div></div>');
+    this.pausedNote = el('<div class="paused glass">Paused. You can still give orders.<div><button data-restart>Start over</button><button data-missions>All missions</button><button data-keys>Controls</button></div></div>');
     this.tag = el('<div class="tag"><button data-wake="0">Wake now</button><button data-wake="60">Wake in 60 s</button></div>');
-    this.help = el(`<div class="sheet card" role="dialog" aria-label="Controls"><div><h2>Controls</h2><div class="keys">${[
+    this.help = el(`<div class="sheet card" role="dialog" aria-label="Controls"><div><h2>Controls</h2><div class="keys mouse">${[
       ['Left click', 'Select a vessel. Shift adds more.'], ['Right click', 'Sail there. Hold and drag to set the final heading.'],
       ['Pull a submarine', 'Drag it down to dive, up to surface.'], ['Shift + right click', 'Add another waypoint.'],
       ['Right click an enemy', 'Attack with whatever fits.'], ['Drag the sea', 'Move the view. The wheel zooms to the cursor.'], ['Double click a vessel', 'Fly in close. The view sails along with it.'],
@@ -84,26 +55,14 @@ export class Hud {
       ['V, Shift + V', 'Send the helicopter to hunt a submarine, call it back.'], ['B', 'Towed sonar. Hears below the thermal layer, but slows the ship.'],
       ['A, S, D, G', 'Let the crew attack, listen, dodge or follow.'], ['Right click your own', 'The selected vessels follow it.'],
       ['1, 2, 3, 4', 'Pick a vessel, or all of them.'], ['Islands', 'Block radar and sound. Radar can\'t see the hatched sea.'], ['Point at an enemy', 'Zoomed out, shows where its radar is blind.'], ['Space, H, M', 'Pause, this list, sound on or off.'],
-    ].map(([a, b]) => `<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><div class="row"><button class="go">Close</button></div></div></div>`);
-    this.title = el(`<div class="sheet title glass open"><div><h1>Boat<br>Game</h1><p class="lead"><b></b><span></span></p><div class="row"><button class="go" data-start>Set sail</button><button class="go alt" data-help>Controls</button></div></div></div>`);
+    ].map(([a, b]) => `<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><div class="keys touch">${TOUCH.map(([a, b]) => `<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><div class="row"><button class="go">Close</button></div></div></div>`);
+    this.title = el(`<div class="sheet title glass open"><div><h1>Boat <br>Game</h1><p class="lead"><b></b><span></span></p><div class="row"><button class="go" data-start>Set sail</button><button class="go alt" data-help>Controls</button></div></div></div>`);
     this.end = el('<div class="sheet card" role="dialog"><div><h2></h2><p data-a></p><p data-b></p><ul></ul><div class="row"><button class="go" data-next></button><button class="go" data-again>Play again</button><button class="go alt" data-missions>All missions</button></div></div></div>');
     root.append(this.orders, this.log, this.clock, this.pausedNote, this.mixer, this.tag, this.console, this.title, this.end, this.help);
+    this.pad = new Pad(this);
     this.setVisible(false);
 
-    this.console.addEventListener('click', (e) => {
-      const b = /** @type {Element} */ (e.target).closest('button'); if (!b) return; const g = this.game, d = /** @type {HTMLElement} */ (b).dataset; b.blur();
-      if (d.crew) { const u = g.units.find((o) => o.id === Number(d.of)); if (u) g.delegate(/** @type {Station} */ (d.crew), [u]); }
-      else if (d.unit) { const id = Number(d.unit); if (g.selected.length === 1 && g.selected[0] === id && !e.shiftKey) { const u = g.units.find((o) => o.id === id); if (u) g.view.visit(u, Math.min(g.view.goal.H, 1200)); } g.select([id], e.shiftKey); }
-      else if (d.level) for (const u of g.helms) g.session.order({ type: 'speed', unit: u.id, level: Number(d.level) });
-      else if (d.mode) { const m = /** @type {TorpedoMode} */ (d.mode); if (g.arm === 'torpedo' && g.mode === m && m === 'search') g.cyclePattern(); g.mode = m; if (g.arm !== 'torpedo') g.toggleArm('torpedo'); }
-      else if (d.fly) { const u = this.pilot(); if (u && d.fly === 'attack') g.delegate('helo', [u]); else if (u) g.session.order({ type: 'recall', unit: u.id }); }
-      else if (d.tow !== undefined) g.toggleTow();
-      else if (d.arm) { const u = g.lead; if (d.arm === 'gun' && u?.gunAt && g.arm !== 'gun') g.session.order({ type: 'ceasefire', unit: u.id }); else g.toggleArm(/** @type {Arm} */ (d.arm)); }
-      else if (d.posture) for (const u of g.picked) g.session.order({ type: 'posture', unit: u.id, posture: /** @type {Posture} */ (d.posture) });
-      else if (d.radar !== undefined) { const on = !g.lead?.radar; for (const u of g.picked) g.session.order({ type: 'radar', unit: u.id, on }); }
-      else if (d.ping !== undefined && g.lead) g.session.order({ type: 'ping', unit: g.lead.id });
-      this.refresh();
-    });
+    this.console.addEventListener('click', (e) => this.press(e));
     const TOLD = ['[data-crew]', '[data-arm=missile]', '[data-arm=helo]', '[data-fly=attack]', '[data-tow]'];
     for (const type of ['pointerover', 'focusin']) this.console.addEventListener(type, (e) => this.showBrief(/** @type {Element} */ (e.target).closest(TOLD.join())));
     for (const type of ['pointerleave', 'focusout']) this.console.addEventListener(type, () => this.showBrief(this.console.querySelector(TOLD.map((s) => `${s}:hover`).join())));
@@ -113,7 +72,7 @@ export class Hud {
       const d = (/** @type {any} */ (e).wheelDeltaY ?? -e.deltaY) / 120; if (d * this.turned < 0) this.turned = 0;
       this.turned += d; const n = Math.trunc(this.turned); if (!n) return; this.turned -= n; this.game.changeSalvo(n); this.refresh();
     }, { passive: false });
-    this.clock.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (!b) return; b.blur(); if (b.dataset.sound !== undefined) { this.openMixer(!this.mixer.classList.contains('open')); return; } const r = Number(b.dataset.rate); if (r) { this.game.session.pause(false); this.game.session.speed(r); } else this.togglePause(); });
+    this.clock.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (!b) return; b.blur(); if (b.dataset.sound !== undefined) { this.openMixer(!this.mixer.classList.contains('open')); return; } const r = Number(b.dataset.rate); if (r) { this.game.rate = null; this.game.session.pause(false); this.game.session.speed(r); } else this.togglePause(); });
     this.tag.addEventListener('click', (e) => { const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')); if (b && this.game.fish !== null) this.game.session.order({ type: 'wake', weapon: this.game.fish, delay: Number(b.dataset.wake) }); });
     this.mixer.addEventListener('input', (e) => { const i = /** @type {HTMLInputElement} */ (e.target); sound.setLevel(/** @type {'music' | 'effects'} */ (i.dataset.mix), Number(i.value) / 100); this.showMix(); });
     // Letting go of the effects slider plays one, so you can hear what you chose.
@@ -122,8 +81,8 @@ export class Hud {
     $(this.mixer, '[data-mute]').addEventListener('click', () => { sound.toggleMute(); this.showMix(); });
     addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'm' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { sound.toggleMute(); this.showMix(); } });
     addEventListener('pointerdown', (e) => { const t = /** @type {Element} */ (e.target); if (!t.closest('.mixer, .speaker')) this.openMixer(false); });
-    // The console has its own sounds; every other button taps.
-    root.addEventListener('click', (e) => { const b = /** @type {Element} */ (e.target).closest('button'); if (b && !b.closest('.console')) sound.play('tap', { gain: 0.6 }); });
+    // The console and the thumb plates have their own sounds; every other button taps.
+    root.addEventListener('click', (e) => { const b = /** @type {Element} */ (e.target).closest('button'); if (b && !b.closest('.console, .thumbs')) sound.play('tap', { gain: 0.6 }); });
     this.showMix();
     $(this.help, '.go').addEventListener('click', () => this.toggleHelp());
     $(this.title, '[data-help]').addEventListener('click', () => this.toggleHelp());
@@ -131,12 +90,28 @@ export class Hud {
       const d = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button'))?.dataset, w = this.game.session.welcome; if (!d || !w) return;
       if (d.look !== undefined) { const z = this.game.session.latest?.objectives[Number(d.look)]?.zone; if (z) this.game.view.lookAt(z.x, z.z, Math.max(this.game.view.goal.H, 4500)); }
       else if (d.again !== undefined || d.restart !== undefined) { if (w.canPause) open(w.mission.id, true); else location.reload(); }
-      else if (d.missions !== undefined) open(w.mission.id, false); else if (d.next) open(d.next, true);
+      else if (d.keys !== undefined) this.toggleHelp(); else if (d.missions !== undefined) open(w.mission.id, false); else if (d.next) open(d.next, true);
     });
   }
 
+  /** A button on the console or under a thumb. @param {MouseEvent} e */
+  press(e) {
+    const b = /** @type {Element} */ (e.target).closest('button'); if (!b) return; const g = this.game, d = /** @type {HTMLElement} */ (b).dataset; b.blur();
+    if (d.crew) { const u = g.units.find((o) => o.id === Number(d.of)); if (u) g.delegate(/** @type {Station} */ (d.crew), [u]); }
+    else if (d.unit) { const id = Number(d.unit); if (g.selected.length === 1 && g.selected[0] === id && !e.shiftKey) { const u = g.units.find((o) => o.id === id); if (u) g.view.visit(u, Math.min(g.view.goal.H, 1200)); } g.select([id], e.shiftKey); }
+    else if (d.level) for (const u of g.helms) g.session.order({ type: 'speed', unit: u.id, level: Number(d.level) });
+    else if (d.mode) { const m = /** @type {TorpedoMode} */ (d.mode); if (g.arm === 'torpedo' && g.mode === m && m === 'search') g.cyclePattern(); g.mode = m; if (g.arm !== 'torpedo') g.toggleArm('torpedo'); }
+    else if (d.fly) { const u = this.pilot(); if (u && d.fly === 'attack') g.delegate('helo', [u]); else if (u) g.session.order({ type: 'recall', unit: u.id }); }
+    else if (d.tow !== undefined) g.toggleTow();
+    else if (d.arm) { const u = g.lead; if (d.arm === 'gun' && u?.gunAt && g.arm !== 'gun') g.session.order({ type: 'ceasefire', unit: u.id }); else g.toggleArm(/** @type {Arm} */ (d.arm)); }
+    else if (d.posture) for (const u of g.picked) g.session.order({ type: 'posture', unit: u.id, posture: /** @type {Posture} */ (d.posture) });
+    else if (d.radar !== undefined) { const on = !g.lead?.radar; for (const u of g.picked) g.session.order({ type: 'radar', unit: u.id, on }); }
+    else if (d.ping !== undefined && g.lead) g.session.order({ type: 'ping', unit: g.lead.id });
+    this.refresh();
+  }
+
   /** @param {boolean} on */
-  setVisible(on) { for (const n of [this.orders, this.log, this.clock, this.console]) n.style.display = on ? '' : 'none'; }
+  setVisible(on) { for (const n of [this.orders, this.log, this.clock, this.console, this.pad.el]) n.style.display = on ? '' : 'none'; }
   toggleHelp() { this.sound.play('panel', { gain: 0.8, rate: this.help.classList.toggle('open') ? 1 : 0.85 }); }
   /** @param {boolean} on */
   openMixer(on) { this.mixer.classList.toggle('open', on); $(this.clock, '.speaker').setAttribute('aria-expanded', String(on)); }
@@ -146,7 +121,7 @@ export class Hud {
   }
   togglePause() { const s = this.game.session.latest; if (s && this.game.session.welcome?.canPause) this.game.session.pause(!s.paused); }
   /** Fits the console on narrow screens. */
-  resize() { const w = $(this.console, '.plate').scrollWidth || 1180, s = Math.min(1, (innerWidth - 24) / w); document.documentElement.style.setProperty('--s', String(s)); this.game.panel = 138 * s; }
+  resize() { const w = $(this.console, '.plate').scrollWidth || 1180, s = Math.min(1, (innerWidth - 24) / w); document.documentElement.style.setProperty('--s', String(s)); this.pad.fit(); this.game.panel = this.pad.on ? 0 : 138 * s; }
 
   /** A line on the title card. @param {string} words */
   warn(words) { const p = el('<p class="warn"></p>'); p.textContent = words; $(this.title, '.lead').after(p); }
@@ -176,7 +151,7 @@ export class Hud {
   }
 
   /** @param {number} dt */
-  update(dt) { this.placeTag(); this.wait -= dt; if (this.wait > 0 || this.game.menu) return; this.wait = 0.1; this.refresh(); }
+  update(dt) { this.placeTag(); this.pad.place(); this.wait -= dt; if (this.wait > 0 || this.game.menu) return; this.wait = 0.1; this.refresh(); }
 
   placeTag() {
     const g = this.game, w = g.fish === null ? undefined : g.session.weapons.find((o) => o.id === g.fish), on = w?.state === 'sleep';
@@ -188,9 +163,9 @@ export class Hud {
     if (!this.bays.length) this.makeBays(s.units);
     for (const b of this.bays) this.bay(b, g.units.find((u) => u.id === b.id));
     const u = g.lead; if (u) { if (this.cls !== u.cls) this.makeArms(u.cls); this.helm(u); this.arms(u); }
-    this.goals(s.objectives);
+    this.goals(s.objectives); this.pad.refresh();
     const t = Math.floor(s.time); text($(this.clock, 'b'), `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`);
-    for (const b of /** @type {NodeListOf<HTMLElement>} */ (this.clock.querySelectorAll('[data-rate]'))) flag(b, 'on', s.paused ? b.dataset.rate === '0' : Number(b.dataset.rate) === s.scale);
+    for (const b of /** @type {NodeListOf<HTMLElement>} */ (this.clock.querySelectorAll('[data-rate]'))) flag(b, 'on', s.paused ? b.dataset.rate === '0' : Number(b.dataset.rate) === s.scale); flag(this.clock, 'slow', s.scale < 1);
     this.pausedNote.style.display = s.paused && !this.end.classList.contains('open') ? 'block' : 'none';
     if (s.result && !this.end.classList.contains('open')) this.finish(s.result, s.time, s.units, s.objectives);
   }
@@ -230,8 +205,10 @@ export class Hud {
     flag(b.el, 'on', this.game.selected.includes(b.id)); flag(b.el, 'lost', !u); flag(b.el, 'hurt', !!u && u.hp < 0.995); /** @type {HTMLButtonElement} */ ($(b.el, '.pick')).disabled = !u;
     for (const k of /** @type {NodeListOf<HTMLButtonElement>} */ (b.el.querySelectorAll('[data-crew]'))) { const id = /** @type {Station} */ (k.dataset.crew), on = !!u?.crew[id].on; flag(k, 'on', on); flag(k, 'none', !u?.crew[id].level || (id === 'follow' && this.bays.length < 2)); flag(k, 'busy', id === 'dodge' && !!u?.dodging); if (k.ariaPressed !== String(on)) k.ariaPressed = String(on); k.disabled = !u; }
     $(b.el, '[data-hp]').setAttribute('width', String(Math.round((u?.hp ?? 0) * 160)));
-    text($(b.el, '[data-kn]'), u ? `${Math.round(u.v / KNOT)} kn` : ''); text($(b.el, '[data-info]'), !u ? 'Lost' : u.dodging ? 'Dodging' : UNITS[u.cls].sub ? (u.depth < 2 ? 'Surfaced' : `−${Math.round(u.depth)} m`) : u.gunAt ? 'Firing' : u.hp < 0.995 ? `Hull ${Math.round(u.hp * 100)}%` : u.leader !== null ? `With ${this.bays.find((o) => o.id === u.leader)?.name}` : 'Hull intact');
+    text($(b.el, '[data-kn]'), u ? `${Math.round(u.v / KNOT)} kn` : ''); text($(b.el, '[data-info]'), this.state(u) || (u && u.leader !== null ? `With ${this.bays.find((o) => o.id === u.leader)?.name}` : 'Hull intact'));
   }
+  /** What is worth knowing about a vessel in two words, empty when all is well. @param {UnitView | undefined} u */
+  state(u) { return !u ? 'Lost' : u.dodging ? 'Dodging' : UNITS[u.cls].sub ? (u.depth < 2 ? 'Surfaced' : `−${Math.round(u.depth)} m`) : u.gunAt ? 'Firing' : u.hp < 0.995 ? `Hull ${Math.round(u.hp * 100)}%` : ''; }
 
   /** @param {UnitView} u */
   helm(u) {

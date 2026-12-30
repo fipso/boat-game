@@ -1,0 +1,252 @@
+import { CREW, KNOT, km, PING, SPEED_LEVELS, TORPEDO, UNITS } from '../../shared/config.js';
+import { bearing, clamp, dist, headingTo } from '../../shared/math.js';
+import { $, el, flag, ICON, MODE, PATTERN, rack, STATIONS, text } from './kit.js';
+import { helicopter, profile } from './profiles.js';
+import { around, frame, has, places, threat } from './thumbs.js';
+import './pad.css';
+/** @import { ContactView, ShipClass, Station, TorpedoMode, UnitView } from '../../shared/types.js' */
+/** @import { Answer } from '../game.js' */
+/** @import { Hud } from './hud.js' */
+/** @import { Key } from './thumbs.js' */
+
+/** What is written on the buttons. @type {Record<Key, string>} */
+const NAME = { torpedo: 'Torpedo', missile: 'Missile', gun: 'Gun', buoy: 'Buoy', helo: 'Helicopter', tow: 'Towed', ping: 'Ping', crew: 'Crew' };
+const DRAW = {
+  gun: '<svg class="art" width="50" height="24" viewBox="0 0 84 40"><path fill="currentColor" d="M6 10L20 6H33L42 13V17H80V21.500H42V26L33 33H20L6 29Z"/><path d="M80 12v14" stroke="currentColor" stroke-width="2"/></svg>',
+  tow: '<svg class="art line" width="50" height="24" viewBox="0 0 50 24"><path d="M2 5h9l4 4H5z" fill="currentColor"/><path d="M14 7c10 1 8 11 19 11h3"/><path d="M36 18h11" stroke-width="5" stroke-linecap="round"/></svg>',
+  ping: '<svg class="art" width="28" height="28" viewBox="0 0 28 28"><circle class="orbit" cx="14" cy="14" r="8"/><circle class="orbit" cx="14" cy="14" r="12"/><circle class="cool" cx="14" cy="14" r="12" pathLength="100" stroke-dasharray="0 100"/><circle cx="14" cy="14" r="4" fill="currentColor"/></svg>',
+};
+const station = (/** @type {number} */ i, size = 20) => `<svg class="art line" width="${size}" height="${size}" viewBox="0 0 16 16">${STATIONS[i].icon}</svg>`;
+/** What to do next while something is armed. */
+const HINT = { torpedo: '', missile: 'Tap a target. Pull the missile button up to send several.', gun: 'Tap a target.', buoy: 'Tap where to drop it.', helo: 'Tap where it should search.' };
+/** Pixels to pull for one more missile. */
+const NOTCH = 17;
+
+/**
+ * The game under two thumbs. Ships and engine are on the left, weapons on the right, and the sea stays free in
+ * between. The wheel around an enemy and the torpedo's launch plate also work next to the desktop console, for
+ * laptops with a touch screen.
+ */
+export class Pad {
+  /** @param {Hud} hud */
+  constructor(hud) {
+    this.hud = hud; this.game = hud.game; this.on = false; this.upright = false; this.mode = ''; this.cls = ''; this.dealt = ''; this.shape = ''; this.forced = new URLSearchParams(location.search).has('touch');
+    /** The campaign was stopped because the phone is upright. */
+    this.waiting = false;
+    /** When a button was last pulled or held, so the click that follows does not count as a tap. */
+    this.pulled = -1e9;
+    /** @type {{ id: number, el: HTMLElement }[]} */
+    this.cards = [];
+    /** @type {{ key: Key, el: HTMLButtonElement }[]} */
+    this.keys = [];
+    /** What the wheel offers right now. @type {Answer[]} */
+    this.answers = [];
+    /** Engine order under the finger. @type {number | null} */
+    this.lever = null;
+
+    this.el = el(`<div class="thumbs"><div class="ships"></div>
+      <div class="engine"><div class="pace"><b data-kn>0</b> kn</div><div class="din" title="How far away you can be heard"><i></i></div><div class="gears" role="group" aria-label="Engine order"><i class="lever"></i>${[...SPEED_LEVELS].reverse().map((l) => `<button>${l.name}</button>`).join('')}</div></div>
+      <div class="grid"></div><div class="crewbox"></div>
+      <div class="side"><button class="alarm" data-alarm><span></span><svg viewBox="0 0 8 14"><path d="M1 1l6 6-6 6"/></svg></button><div class="file"><b></b><span></span></div></div></div>`);
+    this.hand = el(`<div class="thumbs hand"><div class="wheel" role="group" aria-label="Weapons"></div>
+      <div class="launch"><div class="aims">${/** @type {TorpedoMode[]} */ (['direct', 'search', 'wait']).map((m) => `<button data-mode="${m}">${ICON[m]}<span>${MODE[m]}</span></button>`).join('')}</div><button class="fire" data-fire><b>Launch</b><span></span></button></div>
+      <button class="cancel" data-cancel>Cancel</button><p class="hint glass"></p></div>`);
+    this.turn = el('<div class="turn glass"><div><svg viewBox="0 0 90 70"><rect class="was" x="8" y="4" width="32" height="58" rx="5"/><rect x="24" y="30" width="58" height="32" rx="5"/><path d="M52 8c14 0 20 6 20 16M66 18l6 7 6-7"/></svg><h2>Turn your phone sideways</h2><p>The sea needs the room. If the picture does not turn, switch off the rotation lock.</p></div></div>');
+    hud.root.append(this.el, this.hand, this.turn);
+
+    for (const box of [this.el, this.hand]) box.addEventListener('click', (e) => this.press(e));
+    hud.orders.addEventListener('click', (e) => { if (this.on && !(/** @type {Element} */ (e.target).closest('button'))) hud.orders.classList.toggle('open'); });
+    this.bindGears(); this.bindCards();
+    this.bindPull(this.el.querySelector('.grid') ?? this.el, '[data-arm=missile]', (from, x, y) => from.y - y, () => {});
+    this.bindPull($(this.hand, '.wheel'), '[data-answer=missile]', (_, x, y) => { const h = this.game.hub(); return h ? Math.hypot(x - h.x, y - h.y) - h.r - 14 : 0; }, (x, y) => { const h = this.game.hub(), a = this.answers.find((o) => o.id === 'missile'); if (h && a && Math.hypot(x - h.x, y - h.y) > h.r * 0.5) this.answer(a); });
+    hud.root.addEventListener('contextmenu', (e) => { if (this.game.touch) e.preventDefault(); });
+
+    this.media = matchMedia('(pointer: coarse)'); this.media.addEventListener('change', () => hud.resize());
+    // Phones only give the whole screen to a page that was just touched.
+    const fill = () => { if (!this.on || this.forced || this.asked || document.fullscreenElement || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) return; this.asked = true; document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {}); };
+    this.asked = false; addEventListener('click', (e) => { if (/** @type {Element} */ (e.target).closest('[data-start]')) fill(); }); addEventListener('pointerup', () => { if (!this.game.menu) fill(); });
+  }
+
+  // ---- size and shape
+
+  /** Chooses between the two layouts, for a screen that was turned or resized. */
+  fit() {
+    const g = this.game, root = this.hud.root, on = this.forced || this.media.matches, upright = on && innerWidth < 620 && innerHeight > innerWidth; this.on = on; flag(root, 'pad', on); flag(root, 'upright', upright); flag(document.documentElement, 'phone', on);
+    if (upright !== this.upright) {
+      // Nobody can see the fight behind the notice, so the campaign waits.
+      const s = g.session; this.upright = upright;
+      if (s.welcome?.canPause && !g.menu) { if (upright) { this.waiting = !s.latest?.paused; s.pause(true); } else if (this.waiting) { this.waiting = false; s.pause(false); } }
+    }
+    this.shape = ''; this.measure();
+  }
+
+  /** Tells the chart what the plates cover, so names and markers stay clear of them. */
+  measure() {
+    const g = this.game, shape = [this.on, g.menu, g.arm, !!g.aimed, g.target !== null, this.el.className, this.hud.orders.className, $(this.el, '.alarm').className, this.cls, innerWidth, innerHeight].join(); if (shape === this.shape) return; this.shape = shape;
+    const box = (/** @type {Element} */ n) => { const r = n.getBoundingClientRect(); return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }; }, big = (/** @type {{ x0: number, x1: number }} */ r) => r.x1 > r.x0;
+    g.plates = this.on && !g.menu ? [...this.cards.map((c) => c.el), $(this.el, '.engine'), ...this.keys.map((k) => k.el).filter((k) => !k.classList.contains('gone')), $(this.el, '.crewbox'), $(this.hand, '.launch'), this.hud.orders, this.hud.clock, $(this.el, '.alarm')].map(box).filter(big) : [];
+    const left = Math.max(0, ...g.plates.filter((r) => r.x1 < innerWidth * 0.5).map((r) => r.x1));
+    g.room = this.on ? { l: left, t: 44, r: innerWidth - $(this.el, '.side').getBoundingClientRect().right, b: innerHeight - $(this.el, '.ships').getBoundingClientRect().bottom } : { l: 0, t: 52, r: 0, b: g.panel };
+  }
+
+  // ---- what is on the plates
+
+  /** One card per vessel. Ten times a second the rest is kept up to date. @param {UnitView[]} units */
+  deal(units) {
+    this.dealt = units.map((u) => u.id).join(); const fleet = units.map((u) => /** @type {ShipClass} */ (u.cls));
+    this.cards = units.map((u) => ({ id: u.id, el: el(`<button class="ship" data-unit="${u.id}"><span class="cap"><span>${u.name}</span><span class="note num"></span></span>${profile(u.cls, `pad${u.id}`)}<span class="duty">${STATIONS.map((s) => `<i data-duty="${s.id}"></i>`).join('')}</span></button>`) }));
+    $(this.el, '.ships').replaceChildren(...this.cards.map((c) => c.el));
+    this.keys = places(fleet).map(({ key, col, row }) => ({ key, el: /** @type {HTMLButtonElement} */ (el(`<button class="k" style="grid-area:${row + 1}/${col + 1}" ${key === 'tow' ? 'data-tow' : key === 'ping' ? 'data-ping' : key === 'crew' ? 'data-more' : `data-arm="${key}"`}><span class="pic"></span><span class="lbl">${NAME[key]}</span></button>`)) }));
+    $(this.el, '.grid').replaceChildren(...this.keys.map((k) => k.el));
+  }
+  /** Pictures that depend on the vessel. @param {ShipClass} cls */
+  dress(cls) {
+    this.cls = cls; const s = UNITS[cls];
+    for (const { key, el: b } of this.keys) {
+      flag(b, 'gone', !has(cls, key)); if (!has(cls, key)) continue;
+      $(b, '.pic').innerHTML = key === 'torpedo' ? tubes(s.tubes) : key === 'missile' ? `${missiles(s.missiles)}<b class="drum num"></b>` : key === 'buoy' ? rack(s.buoys, s.buoys > 4 ? 5 : 4, 7).replaceAll('<rect', '<rect rx="3.500"') : key === 'helo' ? helicopter('padfuel') : key === 'crew' ? station(0) : DRAW[key];
+    }
+    $(this.el, '.crewbox').innerHTML = `<div class="cap"><span></span><span class="key"></span></div><div class="jobs">${STATIONS.map((o, i) => `<button data-job="${o.id}">${station(i, 22)}<span>${o.name}</span><em>${CREW[o.id].length > 1 ? '<i></i>'.repeat(3) : ''}</em></button>`).join('')}</div>
+      ${s.radar || s.sams ? `<div class="plant">${s.radar ? '<button class="switch" data-radar>Radar<i class="rocker"></i></button>' : ''}${s.sams ? '<div class="pair" role="group" aria-label="Air defence"><button data-posture="hold">Hold fire</button><button data-posture="defend">Air defence</button></div>' : ''}</div>` : ''}
+      ${s.pad ? '<div class="plant"><button class="switch" data-fly="attack">Helicopter attacks<i class="rocker"></i></button><button class="plain" data-fly="recall">Recall</button></div>' : ''}`;
+  }
+
+  refresh() {
+    const g = this.game, units = g.session.latest?.units ?? [], u = g.lead; if (!this.dealt && units.length) this.deal(units);
+    const mode = g.aimed ? 'aiming' : g.foe ? 'choosing' : ''; if (mode !== this.mode) { this.mode = mode; for (const m of ['aiming', 'choosing']) for (const n of [this.el, this.hand]) flag(n, m, m === mode); if (mode) flag(this.el, 'more', false); }
+    if (this.on) {
+      if (u && u.cls !== this.cls) this.dress(/** @type {ShipClass} */ (u.cls));
+      for (const c of this.cards) this.card(c, g.units.find((o) => o.id === c.id)); if (u) { this.engine(u); this.weapons(u); this.crew(u); } this.alarm();
+    }
+    if (g.foe) this.offer(g.foe); if (g.aimed) this.ready();
+    const hint = !g.touch ? '' : g.aimed ? 'Drag the handles or tap the sea.' : g.arm ? HINT[g.arm] : g.fish !== null ? 'Tap where the torpedo should go.' : ''; text($(this.hand, '.hint'), hint);
+    this.measure();
+  }
+
+  /** @param {{ id: number, el: HTMLElement }} c @param {UnitView | undefined} u */
+  card(c, u) {
+    flag(c.el, 'on', this.game.selected.includes(c.id)); flag(c.el, 'lost', !u); flag(c.el, 'hurt', !!u && u.hp < 0.995); /** @type {HTMLButtonElement} */ (c.el).disabled = !u;
+    text($(c.el, '.note'), this.hud.state(u) || `${Math.round((u?.v ?? 0) / KNOT)} kn`); $(c.el, '[data-hp]').setAttribute('width', String(Math.round((u?.hp ?? 0) * 160)));
+    for (const i of /** @type {NodeListOf<HTMLElement>} */ (c.el.querySelectorAll('[data-duty]'))) flag(i, 'on', !!u?.crew[/** @type {Station} */ (i.dataset.duty)].on);
+  }
+  /** @param {UnitView} u */
+  engine(u) {
+    const at = this.lever ?? u.level; text($(this.el, '[data-kn]'), String(Math.round(u.v / KNOT))); /** @type {HTMLElement} */ ($(this.el, '.gears .lever')).style.transform = `translateY(${(SPEED_LEVELS.length - 1 - at) * 100}%)`;
+    this.el.querySelectorAll('.gears button').forEach((b, i) => flag(b, 'on', i === SPEED_LEVELS.length - 1 - at));
+    const din = /** @type {HTMLElement} */ ($(this.el, '.din')); /** @type {HTMLElement} */ (din.firstElementChild).style.width = `${Math.round(u.heard * 100)}%`; flag(din, 'loud', u.heard > 0.64);
+  }
+  /** @param {UnitView} u */
+  weapons(u) {
+    const g = this.game;
+    for (const { key, el: b } of this.keys) {
+      if (!has(u.cls, key)) continue; const lbl = $(b, '.lbl'), count = (/** @type {number} */ left, /** @type {number} */ next) => b.querySelectorAll('rect').forEach((n, i, all) => { const lit = Math.ceil((left / total(u, key)) * all.length); flag(n, 'empty', i >= lit); flag(n, 'next', i < lit && i >= lit - next); });
+      flag(b, 'on', key === 'crew' ? this.el.classList.contains('more') : key === 'tow' ? !!u.tow?.on : g.arm === key);
+      if (key === 'torpedo') { text(lbl, `Torpedo ${u.torpedoes}`); b.disabled = !u.torpedoes; loads(b, u); }
+      else if (key === 'missile') { const n = g.salvo(u); count(u.missiles, n); text($(b, '.drum'), n > 1 ? `×${n}` : ''); text(lbl, `Missile ${u.missiles}`); b.disabled = !u.missiles; }
+      else if (key === 'buoy') { count(u.buoys, 0); text(lbl, `Buoy ${u.buoys}`); b.disabled = !u.buoys; }
+      else if (key === 'gun') { text(lbl, u.gunAt ? 'Cease' : 'Gun'); flag(b, 'busy', !!u.gunAt); }
+      else if (key === 'helo' && u.helo) { const h = u.helo; text(lbl, h.state === 'lost' ? 'Lost' : h.state === 'deck' ? `${Math.ceil(h.wait)} s` : h.state === 'out' ? 'Flying' : 'Ready'); b.disabled = !g.flies(u); $(b, '[data-fuel]').setAttribute('width', String(Math.round(10 + clamp(h.fuel, 0, 1) * 98))); b.querySelectorAll('.slung').forEach((n, i) => flag(n, 'empty', i >= h.loaded)); }
+      else if (key === 'tow' && u.tow) text(lbl, u.tow.on ? (u.tow.out < 1 ? 'Lowering' : 'Listening') : u.tow.out > 0 ? 'Raising' : 'Towed');
+      else if (key === 'ping') { b.disabled = u.pingIn > 0; $(b, '.cool').setAttribute('stroke-dasharray', `${Math.round((u.pingIn / PING.cooldown) * 100)} 100`); text(lbl, u.pingIn > 0 ? `${Math.ceil(u.pingIn)} s` : 'Ping'); }
+    }
+  }
+  /** @param {UnitView} u */
+  crew(u) {
+    const box = $(this.el, '.crewbox'), n = this.game.selected.length; text($(box, '.cap span'), n > 1 ? `Crews of ${n} vessels` : `Crew of ${u.name}`); text($(box, '.key'), n > 1 ? '' : UNITS[u.cls].label);
+    for (const b of /** @type {NodeListOf<HTMLButtonElement>} */ (box.querySelectorAll('[data-job]'))) { const id = /** @type {Station} */ (b.dataset.job), c = u.crew[id]; flag(b, 'on', c.on); b.disabled = !c.level || (id === 'follow' && this.cards.length < 2); b.querySelectorAll('em i').forEach((i, k) => flag(i, 'lit', k < c.level)); }
+    box.querySelectorAll('[data-radar]').forEach((b) => flag(b, 'on', u.radar)); for (const b of /** @type {NodeListOf<HTMLElement>} */ (box.querySelectorAll('[data-posture]'))) flag(b, 'on', b.dataset.posture === u.posture);
+    const fly = /** @type {HTMLButtonElement | null} */ (box.querySelector('[data-fly=attack]')), back = /** @type {HTMLButtonElement | null} */ (box.querySelector('[data-fly=recall]')); if (fly && back) { flag(fly, 'on', u.crew.helo.on); fly.disabled = u.helo?.state === 'lost'; back.disabled = u.helo?.state !== 'out'; }
+  }
+  /** What is coming, and from where. */
+  alarm() {
+    const g = this.game, t = threat(g.units, g.session.weapons), b = $(this.el, '.alarm'); flag(b, 'open', !!t); if (!t) return;
+    const one = t.kind === 'torpedo' ? 'Torpedo' : 'Missile', all = t.kind === 'torpedo' ? 'torpedoes' : 'missiles'; text($(b, 'span'), `${t.count > 1 ? `${t.count} ${all}` : one}, ${String(t.bearing).padStart(3, '0')}°`);
+  }
+
+  // ---- the wheel around an enemy
+
+  /** @param {ContactView} c */
+  offer(c) {
+    const g = this.game, list = g.answers(c), box = $(this.hand, '.wheel'); this.answers = list;
+    const key = list.map((a) => a.id).join(); if (box.getAttribute('data-has') !== key) {
+      const spots = around(list.length), r = g.hub()?.r ?? 0; box.setAttribute('data-has', key);
+      box.innerHTML = list.map((a, i) => `<button class="k" data-answer="${a.id}" style="left:${Math.cos(spots[i]) * r}px;top:${Math.sin(spots[i]) * r}px"><span class="pic">${a.id === 'torpedo' ? tubes(UNITS[a.unit.cls].tubes) : a.id === 'missile' ? `${missiles(UNITS[a.unit.cls].missiles)}<b class="drum num"></b>` : a.id === 'buoy' ? rack(4, 4, 7).replaceAll('<rect', '<rect rx="3.500"') : a.id === 'helo' ? helicopter('wheelfuel') : a.id === 'crew' ? station(0) : DRAW.gun}</span><span class="lbl"></span></button>`).join('');
+    }
+    list.forEach((a, i) => {
+      const b = /** @type {HTMLButtonElement} */ (box.children[i]), name = a.id === 'crew' ? 'Crew' : NAME[a.id]; flag(b, 'off', !!a.why); b.setAttribute('aria-disabled', String(!!a.why)); text($(b, '.lbl'), a.why || name); b.setAttribute('aria-label', a.why ? `${name}, ${a.why}` : name);
+      if (a.id === 'crew') flag(b, 'on', a.unit.crew.attack.on); if (a.id === 'torpedo') loads(b, a.unit);
+      if (a.id === 'missile') { const n = g.salvo(a.unit); text($(b, '.drum'), a.why ? '' : `×${n}`); b.querySelectorAll('rect').forEach((r, k, all) => { const lit = Math.ceil((a.unit.missiles / total(a.unit, 'missile')) * all.length); flag(r, 'empty', k >= lit); flag(r, 'next', k < lit && k >= lit - n); }); }
+    });
+    const u = g.lead, known = c.cls ? UNITS[c.cls].label : c.domain === 'sub' ? 'Submarine' : c.domain === 'surface' ? 'Surface ship' : c.domain === 'land' ? 'Shore position' : 'Unknown';
+    text($(this.el, '.file b'), known); const where = u ? `${km(dist(u, c))} km, bearing ${String(bearing(headingTo(u, c))).padStart(3, '0')}°` : '', how = !c.live ? `Lost ${Math.round(c.age)} s ago` : c.domain === 'land' ? '' : g.isFixed(c) ? `${Math.round(c.v / KNOT)} kn, heading ${String(bearing(c.h)).padStart(3, '0')}°` : `Known to ±${km(c.err)} km`;
+    text($(this.el, '.file span'), [where, how].filter(Boolean).join('\n'));
+  }
+  /** Keeps the wheel on its enemy. Runs every frame. */
+  place() { const h = this.game.hub(); if (!h) return; /** @type {HTMLElement} */ ($(this.hand, '.wheel')).style.transform = `translate(${h.x}px, ${h.y}px)`; }
+  /** @param {Answer} a */
+  answer(a) { const c = this.game.foe; if (c) this.game.reply(a, c); this.hud.refresh(); }
+  /** The launch plate. */
+  ready() {
+    const g = this.game, u = g.shooter('torpedo'); if (!u) return; const n = u.tubes.filter((t) => t >= 1).length, b = /** @type {HTMLButtonElement} */ ($(this.hand, '[data-fire]'));
+    b.disabled = !n; text($(b, 'span'), n ? `${n} ready` : u.torpedoes ? `Loading, ${Math.max(1, Math.ceil((1 - Math.max(...u.tubes)) * TORPEDO.reload))} s` : 'None left');
+    for (const m of /** @type {NodeListOf<HTMLElement>} */ (this.hand.querySelectorAll('[data-mode]'))) { const on = m.dataset.mode === g.mode; flag(m, 'on', on); text($(m, 'span'), on && g.mode === 'search' ? PATTERN[g.pattern] : MODE[/** @type {TorpedoMode} */ (m.dataset.mode)]); }
+  }
+
+  // ---- fingers on the plates
+
+  /** Puts away what lies open over the sea, and says whether there was anything. A tap that does this gives no order. */
+  shut() { const crew = this.el.classList.contains('more'), goals = this.hud.orders.classList.contains('open'); flag(this.el, 'more', false); flag(this.hud.orders, 'open', false); return crew || goals; }
+
+  /** @param {MouseEvent} e */
+  press(e) {
+    const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('button')), g = this.game; if (!b || performance.now() - this.pulled < 500) return; const d = b.dataset;
+    if (d.more === undefined && !b.closest('.crewbox, .ships')) this.shut();
+    if (d.more !== undefined) this.el.classList.toggle('more');
+    else if (d.job) g.delegate(/** @type {Station} */ (d.job));
+    else if (d.alarm !== undefined) { const t = threat(g.units, g.session.weapons); if (t) { const f = frame(t.at, t.unit, g.view.goal.H); g.view.lookAt(f.x, f.z, f.H); } }
+    else if (d.answer) { const a = this.answers.find((o) => o.id === d.answer); if (a) this.answer(a); return; }
+    else if (d.fire !== undefined) g.launch(); else if (d.cancel !== undefined) g.disarm();
+    else { this.hud.press(e); return; }
+    b.blur(); this.hud.refresh();
+  }
+
+  /** Pulling a button of missiles sends more of them. @param {Element} box @param {string} sel @param {(from: { x: number, y: number }, x: number, y: number) => number} far how far it is pulled @param {(x: number, y: number) => void} done */
+  bindPull(box, sel, far, done) {
+    /** @type {{ x: number, y: number, n: number, moved: boolean } | null} */
+    let from = null;
+    const at = (/** @type {Event} */ e) => /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest(sel));
+    box.addEventListener('pointerdown', (ev) => { const e = /** @type {PointerEvent} */ (ev), b = at(e), u = this.game.picked.find((o) => o.missiles); if (!b || !u || b.classList.contains('off')) return; from = { x: e.clientX, y: e.clientY, n: this.game.salvo(u), moved: false }; b.setPointerCapture(e.pointerId); });
+    box.addEventListener('pointermove', (ev) => {
+      const e = /** @type {PointerEvent} */ (ev), u = this.game.picked.find((o) => o.missiles); if (!from || !u) return; from.moved ||= Math.hypot(e.clientX - from.x, e.clientY - from.y) > 12; if (!from.moved) return;
+      const n = from.n + Math.trunc(far(from, e.clientX, e.clientY) / NOTCH), by = clamp(n, 1, u.missiles) - this.game.salvo(u); if (by) { this.game.changeSalvo(by); navigator.vibrate?.(6); this.hud.refresh(); }
+    });
+    box.addEventListener('pointerup', (ev) => { const e = /** @type {PointerEvent} */ (ev), f = from; from = null; if (f?.moved) { this.pulled = performance.now(); done(e.clientX, e.clientY); } });
+    box.addEventListener('pointercancel', () => { from = null; });
+  }
+  /** The engine lever goes where the finger is, and the order is given when it lets go. */
+  bindGears() {
+    const box = /** @type {HTMLElement} */ ($(this.el, '.gears')), top = SPEED_LEVELS.length - 1;
+    const read = (/** @type {PointerEvent} */ e) => { const r = box.getBoundingClientRect(), was = this.lever; this.lever = clamp(top - Math.floor(((e.clientY - r.top) / r.height) * SPEED_LEVELS.length), 0, top); if (was !== null && was !== this.lever) navigator.vibrate?.(6); if (this.game.lead) this.engine(this.game.lead); };
+    box.addEventListener('pointerdown', (e) => { box.setPointerCapture(e.pointerId); read(e); }); box.addEventListener('pointermove', (e) => { if (this.lever !== null) read(e); });
+    box.addEventListener('pointerup', () => { const level = this.lever; this.lever = null; if (level !== null) for (const u of this.game.helms) this.game.session.order({ type: 'speed', unit: u.id, level }); });
+    box.addEventListener('pointercancel', () => { this.lever = null; });
+  }
+  /** Holding a card adds its vessel to the selection, or takes it out. */
+  bindCards() {
+    const box = $(this.el, '.ships'); let timer = 0; const stop = () => clearTimeout(timer);
+    box.addEventListener('pointerdown', (e) => {
+      const b = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest('[data-unit]')); if (!b) return; const id = Number(b.dataset.unit), g = this.game; stop();
+      timer = window.setTimeout(() => { this.pulled = performance.now() + 1e4; navigator.vibrate?.(12); const on = g.selected.includes(id); if (!on) g.select([id], true); else if (g.selected.length > 1) g.select(g.selected.filter((o) => o !== id)); this.hud.refresh(); }, 380);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) box.addEventListener(type, () => { stop(); if (this.pulled > performance.now()) this.pulled = performance.now(); });
+  }
+}
+
+/** Tubes with their reload rings. @param {number} n */
+const tubes = (n) => { const step = n > 2 ? 14 : 24, r = n > 2 ? 5.5 : 9; return `<svg class="tubes art${n > 2 ? ' small' : ''}" width="${n * step}" height="24" viewBox="0 0 ${n * step} 24">${Array.from({ length: n }, (_, i) => { const x = step * (i + 0.5); return `<circle class="bore" cx="${x}" cy="12" r="${r}"/><circle class="load" cx="${x}" cy="12" r="${r}" pathLength="100" stroke-dasharray="100 100" transform="rotate(-90 ${x} 12)"/><circle class="round" cx="${x}" cy="12" r="${r * 0.5}"/>`; }).join('')}</svg>`; };
+/** @param {Element} b @param {UnitView} u */
+const loads = (b, u) => { b.querySelectorAll('.load').forEach((n, i) => n.setAttribute('stroke-dasharray', `${Math.round((u.tubes[i] ?? 0) * 100)} 100`)); b.querySelectorAll('.round').forEach((n, i) => { /** @type {SVGElement} */ (n).style.opacity = (u.tubes[i] ?? 0) >= 1 ? '1' : '0'; }); };
+/** @param {number} n */
+const missiles = (n) => rack(n, n > 8 ? 8 : 4, n > 8 ? 4 : 8);
+/** What was on board at the start of an ordinary mission. @param {UnitView} u @param {Key} key */
+const total = (u, key) => (key === 'missile' ? UNITS[u.cls].missiles : UNITS[u.cls].buoys) || 1;

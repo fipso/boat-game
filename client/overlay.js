@@ -1,5 +1,6 @@
 import { BUOY, DEPTH_STOPS, DISPLAY_SCALE, HELO, isFort, LIGHT_TORPEDO, THERMAL_LAYER, TORPEDO, TOW, UNITS, km } from '../shared/config.js';
 import { bearing, clamp, dist, headingTo, lerp, smoothstep, TAU } from '../shared/math.js';
+import { aside, covered } from './hud/thumbs.js';
 import { RadarCache } from './radar.js';
 import { outline } from './view/models.js';
 /** @import { ContactView, FortClass, UnitClass, UnitView, Vec2, WeaponView, Zone } from '../shared/types.js' */
@@ -111,6 +112,7 @@ export class Overlay {
     for (const w of g.session.weapons) this.weapon(w);
     for (const u of g.units) { this.course(u); if (u.tow) this.cable(u, u.tow.out); }
     if (g.arm) this.aim(); else if (g.moving) this.plan();
+    this.wheel();
     for (const k of g.session.contacts) this.contact(k);
     this.labels = [];
     for (const u of [...g.units].sort((a, b) => Number(b.id === g.lead?.id) - Number(a.id === g.lead?.id))) this.vessel(u);
@@ -128,19 +130,19 @@ export class Overlay {
     c.beginPath();
     for (let x = Math.ceil(tl.x / (step / 5)) * (step / 5), i = Math.round(x / (step / 5)); x < tr.x; x += step / 5, i++) {
       const sx = FRAME + ((x - tl.x) / (tr.x - tl.x)) * (w - FRAME * 2), big = i % 5 === 0; c.moveTo(sx, FRAME); c.lineTo(sx, FRAME + (big ? 8 : 4));
-      if (big && Math.abs(x) <= half && sx > 60 && sx < w - 60) this.text(show(x), sx, FRAME + 20, { align: 'center', size: 11, alpha: 0.8 });
+      if (big && Math.abs(x) <= half && sx > 60 && sx < w - 60 && !covered({ x: sx, y: FRAME + 16 }, g.plates)) this.text(show(x), sx, FRAME + 20, { align: 'center', size: 11, alpha: 0.8 });
     }
     for (let z = Math.ceil(tl.z / (step / 5)) * (step / 5), i = Math.round(z / (step / 5)); z < bl.z; z += step / 5, i++) {
       const sy = this.at(tl.x + ((z - tl.z) / (bl.z - tl.z)) * (bl.x - tl.x), 0, z).y, big = i % 5 === 0; if (sy < FRAME || sy > h - FRAME) continue;
       c.moveTo(FRAME, sy); c.lineTo(FRAME + (big ? 8 : 4), sy); c.moveTo(w - FRAME, sy); c.lineTo(w - FRAME - (big ? 8 : 4), sy);
-      if (big && Math.abs(z) <= half && sy > 40 && sy < h - 40) this.text(show(z), w - FRAME - 12, sy + 4, { align: 'right', size: 11, alpha: 0.8 });
+      if (big && Math.abs(z) <= half && sy > 40 && sy < h - 40 && !covered({ x: w - FRAME - 20, y: sy }, g.plates)) this.text(show(z), w - FRAME - 12, sy + 4, { align: 'right', size: 11, alpha: 0.8 });
     }
     this.stroke(WHITE, 1, 0.7);
   }
 
-  /** What the selected ship's radar sees, or what an enemy's would while the mouse is on it. The hatched sea is hidden behind islands. */
+  /** What the selected ship's radar sees, or what an enemy's would while the mouse is on it or the wheel is open around it. The hatched sea is hidden behind islands. */
   radar() {
-    const c = this.c, g = this.game, u = g.lead, k = g.mouse.over && !g.moving ? g.contactAt(g.mouse.x, g.mouse.y) : null, foe = k?.cls && g.isFixed(k) && UNITS[k.cls].radar ? k : null;
+    const c = this.c, g = this.game, u = g.lead, k = g.foe ?? (g.mouse.over && !g.moving && !g.touch ? g.contactAt(g.mouse.x, g.mouse.y) : null), foe = k?.cls && g.isFixed(k) && UNITS[k.cls].radar ? k : null;
     const from = foe ?? (u?.radar && !g.arm ? u : null), range = from?.cls ? UNITS[from.cls].radar : 0, show = smoothstep(4500, 6500, g.view.cam.H); if (!from || !show) return;
     const { rims, shadows } = this.sight.get(String(from.id), from, range), color = foe ? RED : WHITE;
     c.save(); c.globalAlpha = show;
@@ -212,7 +214,8 @@ export class Overlay {
     }
     const lead = g.plans[0]; if (!lead) return;
     const s = this.at(m.to.x, 0, m.to.z), len = lead.path.length * 24;
-    this.text(`${km(len)} km`, s.x + 18, s.y - 12, { bold: true }); if (m.h !== null) this.text(`Heading ${pad3(bearing(m.h))}°`, s.x + 18, s.y + 4, { alpha: 0.85 });
+    const lx = s.x + (g.touch ? 42 : 18);
+    this.text(`${km(len)} km`, lx, s.y - 12, { bold: true }); if (m.h !== null) this.text(`Heading ${pad3(bearing(m.h))}°`, lx, s.y + 4, { alpha: 0.85 });
   }
 
   /** Skips a name that would land on another one. @param {string} s @param {number} x @param {number} y @param {boolean} on @param {CanvasTextAlign} align */
@@ -315,19 +318,19 @@ export class Overlay {
   /** @param {ContactView} k */
   contact(k) {
     const c = this.c, g = this.game, s = this.at(k.x, 0, k.z), known = k.domain !== null, color = known ? RED : WHITE, fade = k.live ? 1 : clamp(1 - k.age / 150, 0.35, 0.8);
-    const hot = g.mouse.over && g.contactAt(g.mouse.x, g.mouse.y)?.id === k.id;
+    const hot = g.mouse.over && g.contactAt(g.mouse.x, g.mouse.y)?.id === k.id, listed = g.target === k.id && g.plates.length > 0; // a card names it, and the wheel would cover its name
     if (g.isFixed(k) && k.cls && isFort(k.cls)) { const u = g.lead; this.fort(k, k.cls, RED, UNITS[k.cls].label, k.hp, hot, u ? `${km(dist(u, k))} km, bearing ${pad3(bearing(headingTo(u, k)))}` : undefined); return; }
     c.save(); c.globalAlpha = fade;
     const title = k.cls ? UNITS[k.cls].label : k.domain === 'sub' ? 'Submarine' : k.domain === 'surface' ? 'Surface ship' : k.domain === 'land' ? 'Shore position' : 'Unknown';
     if (g.isFixed(k) && k.cls) {
       const px = this.pxLength(k.cls), sub = UNITS[k.cls].sub, p = this.at(k.x, -k.depth, k.z);
       if (px > 26) { this.hullPath(k.cls, k.x, k.z, k.h, sub ? -k.depth : 4, 4); this.stroke(RED, hot ? 2 : 1.4, 0.95 * Math.max(0.35, this.edge(px))); } else this.glyph(p, k.h, RED, sub, hot ? 1.2 : 1);
-      const y = p.y + Math.max(22, px * 0.16 + 16); this.text(title, p.x, y, { color: RED, align: 'center', bold: true });
+      const y = p.y + Math.max(22, px * 0.16 + 16); if (!listed) this.text(title, p.x, y, { color: RED, align: 'center', bold: true });
       if (k.hp !== null && k.hp < 0.99) { c.beginPath(); c.moveTo(p.x - 24, y + 8); c.lineTo(p.x + 24, y + 8); this.stroke(WHITE, 2, 0.35); c.beginPath(); c.moveTo(p.x - 24, y + 8); c.lineTo(p.x - 24 + 48 * k.hp, y + 8); this.stroke(RED, 2, 1); }
     } else {
       this.ring(k.x, k.z, k.err, k.ratio, k.axis); c.save(); c.globalAlpha *= 0.55; c.fillStyle = known ? this.hatchRed : this.hatch; c.fill(); c.restore(); this.stroke(color, 1.1, 0.85, k.live ? [] : [5, 5]);
       const r = hot ? 9 : 7; c.beginPath(); c.moveTo(s.x, s.y - r); c.lineTo(s.x + r, s.y); c.lineTo(s.x, s.y + r); c.lineTo(s.x - r, s.y); c.closePath(); c.fillStyle = 'rgba(6,42,66,.35)'; c.fill(); this.stroke(color, 1.7, 1);
-      this.text(title, s.x + 14, s.y - 1, { color, bold: true }); this.text(k.live ? `±${km(k.err)} km` : `Lost ${Math.round(k.age)} s ago`, s.x + 14, s.y + 13, { size: 11, alpha: 0.85, color });
+      if (!listed) { this.text(title, s.x + 14, s.y - 1, { color, bold: true }); this.text(k.live ? `±${km(k.err)} km` : `Lost ${Math.round(k.age)} s ago`, s.x + 14, s.y + 13, { size: 11, alpha: 0.85, color }); }
     }
     c.restore();
     const lead = g.lead, fixed = g.isFixed(k) && k.cls; if (hot && lead) this.text(`${km(dist(lead, k))} km, bearing ${pad3(bearing(headingTo(lead, k)))}`, fixed ? s.x : s.x + 14, fixed ? this.at(k.x, -k.depth, k.z).y + Math.max(22, this.pxLength(fixed) * 0.16 + 16) + 24 : s.y + 28, { size: 11, align: fixed ? 'center' : 'left' });
@@ -392,10 +395,30 @@ export class Overlay {
   /** @param {{ x: number, y: number }} s @param {number} h @param {string} color @param {boolean} slim */
   dart(s, h, color, slim) { const c = this.c, w = slim ? 1.8 : 3.4; c.save(); c.translate(s.x, s.y); c.rotate(h); c.beginPath(); c.moveTo(7, 0); c.lineTo(-6, -w); c.lineTo(slim ? -6 : -3, 0); c.lineTo(-6, w); c.closePath(); c.fillStyle = color; c.fill(); c.restore(); }
 
+  /** The glass under the wheel of weapons. Near the edge of the screen the wheel stands aside, and a line leads to its enemy. */
+  wheel() {
+    const c = this.c, g = this.game, hub = g.hub(), k = g.foe; if (!hub || !k) return;
+    const s = this.at(k.x, g.footing(k), k.z), d = Math.hypot(s.x - hub.x, s.y - hub.y), lead = g.lead;
+    if (lead) { this.trace([lead, k]); this.stroke(WHITE, 1.1, 0.6, [2, 5]); }
+    c.beginPath(); c.arc(hub.x, hub.y, hub.r, 0, TAU); c.fillStyle = 'rgba(6,42,66,.36)'; c.fill(); this.stroke(WHITE, 1, 0.5);
+    if (d > 30) { c.beginPath(); c.moveTo(hub.x, hub.y); c.lineTo(s.x, s.y); this.stroke(RED, 1.3, 0.9); c.beginPath(); c.arc(hub.x, hub.y, 4, 0, TAU); c.fillStyle = RED; c.fill(); }
+  }
+
+  /** The two places a finger holds a torpedo's course by. The one it holds grows, so it can be seen around the finger. */
+  handles() {
+    const c = this.c, g = this.game, all = g.grips(); if (!all) return;
+    const b = this.at(all.bend.x, 0, all.bend.z), e = this.at(all.end.x, 0, all.end.z), r = g.grip === 'end' ? 34 : 14;
+    c.beginPath(); c.arc(b.x, b.y, g.grip === 'bend' ? 34 : 19, 0, TAU); c.fillStyle = 'rgba(255,255,255,.2)'; c.fill(); this.stroke(WHITE, 1.4, 0.9); c.beginPath(); c.arc(b.x, b.y, 7, 0, TAU); c.fillStyle = WHITE; c.fill();
+    c.beginPath(); c.arc(e.x, e.y, r, 0, TAU); c.fillStyle = 'rgba(6,42,66,.4)'; c.fill(); this.stroke(WHITE, 2, 1);
+    c.beginPath(); for (let i = 0; i < 4; i++) { const x = Math.cos((i * TAU) / 4), y = Math.sin((i * TAU) / 4); c.moveTo(e.x + x * (r - 6), e.y + y * (r - 6)); c.lineTo(e.x + x * (r + 7), e.y + y * (r + 7)); } this.stroke(WHITE, 2, 1);
+  }
+
   /** Preview of the armed weapon. */
   aim() {
     const c = this.c, g = this.game, arm = g.arm, u = g.shooter(); if (!arm || !u) return;
-    const m = g.mouse, target = g.contactAt(m.x, m.y), p = target ?? g.view.ground(m.x, m.y), s = this.at(p.x, target ? g.footing(target) : 0, p.z), d = dist(u, p), max = g.range(u, arm), shallow = arm === 'helo' && g.shallow(p), far = d > max || shallow;
+    // No finger is down, so there is no place to preview yet, only how far it reaches.
+    if (g.touch && !g.aimed && !g.mouse.over) { this.ring(u.x, u.z, g.range(u, arm)); this.stroke(WHITE, 1.1, 0.6); return; }
+    const m = g.mouse, target = g.contactAt(m.x, m.y), p = target ?? g.view.ground(m.x, m.y), s = this.at(p.x, target ? g.footing(target) : 0, p.z), d = dist(u, p), max = g.range(u, arm), shallow = arm === 'helo' && g.shallow(p), far = d > max || shallow, lx = s.x + (g.touch ? 44 : 22); // clear of the finger
     if (arm !== 'torpedo') { this.ring(u.x, u.z, max); this.stroke(WHITE, 1.1, 0.6); this.trace([u, p]); this.stroke(far ? RED : WHITE, 1.2, 0.8, [3, 5]); }
     if (arm === 'missile') { const x = [[-1, -1], [1, -1], [1, 1], [-1, 1]], r = 15; for (const [a, b] of x) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 7)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 7), s.y + b * r); this.stroke(far ? RED : WHITE, 1.7, 1); } }
     if (arm === 'gun') { this.ring(p.x, p.z, 130); this.stroke(far ? RED : WHITE, 1.2, 0.9, [4, 4]); this.ring(p.x, p.z, 15); this.stroke(far ? RED : WHITE, 1.4, 1); }
@@ -405,7 +428,7 @@ export class Overlay {
       const risky = !far && g.exposed(p), note = d > max ? 'Out of range' : shallow ? 'Too shallow for its sonar' : risky ? 'Enemy rockets reach this far' : target?.domain === 'sub' ? 'Hunt this submarine' : 'Search here';
       // Sand and shallows are too pale to read on.
       if (shallow) { c.font = '400 11px B612, sans-serif'; c.fillStyle = 'rgba(6,42,66,.7)'; c.fillRect(s.x + 15, s.y - 22, c.measureText(note).width + 14, 37); }
-      this.text(`${km(d)} km`, s.x + 22, s.y - 8, { bold: true, color: far ? RED : WHITE }); this.text(note, s.x + 22, s.y + 8, { size: 11, alpha: 0.9, color: far || risky ? RED : WHITE }); return;
+      this.text(`${km(d)} km`, lx, s.y - 8, { bold: true, color: far ? RED : WHITE }); this.text(note, lx, s.y + 8, { size: 11, alpha: 0.9, color: far || risky ? RED : WHITE }); return;
     }
     if (arm === 'torpedo') {
       const t = g.torpedoPlan(); if (!t) return; const long = t.length > TORPEDO.range;
@@ -413,17 +436,23 @@ export class Overlay {
       if (g.mode === 'search') { this.trace([t.end, ...t.after]); this.stroke(WHITE, 1.2, 0.75, [5, 6]); }
       else if (g.mode === 'wait') { this.ring(t.end.x, t.end.z, TORPEDO.wakeRange * 0.62); this.stroke(WHITE, 1.2, 0.7, [1.5, 5]); }
       else { const f = 1500; this.trace([t.end, { x: t.end.x + Math.cos(t.h) * f, z: t.end.z + Math.sin(t.h) * f }]); this.stroke(WHITE, 1.2, 0.7, [5, 6]); }
+      if (g.aimed) {
+        // Above the finger, or below it at the top of the screen.
+        this.handles(); const r = g.grip === 'end' ? 34 : 14, x = clamp(e.x, 90, Math.max(90, (this.w ?? 0) - 90)), y = e.y - r < 110 ? e.y + r + 22 : e.y - r - 28, align = 'center';
+        this.text(`${km(t.length)} km, ${Math.round(t.length / TORPEDO.speed)} s`, x, y, { bold: true, align, color: long ? RED : WHITE });
+        this.text(long ? 'Its battery won\'t last' : g.mode === 'search' ? 'Search from here' : g.mode === 'wait' ? 'Sleep here' : 'Straight through here', x, y + 15, { size: 11, alpha: 0.9, align, color: long ? RED : WHITE }); return;
+      }
       c.beginPath(); c.arc(e.x, e.y, 5, 0, TAU); this.stroke(WHITE, 1.6, 1); if (g.pinned) { c.beginPath(); c.moveTo(e.x, e.y); c.lineTo(m.x, m.y); this.stroke(WHITE, 1, 0.5, [2, 3]); }
       this.text(`${km(t.length)} km, ${Math.round(t.length / TORPEDO.speed)} s`, m.x + 18, m.y - 10, { bold: true });
       this.text(g.pinned ? 'Pull to bend, release to fire' : g.mode === 'search' ? 'Search from here' : g.mode === 'wait' ? 'Sleep here until something passes' : 'Straight through here', m.x + 18, m.y + 6, { size: 11, alpha: 0.9 });
       return;
     }
-    const n = arm === 'missile' ? g.salvo(u) : 1; this.text(`${n > 1 ? `${n} missiles, ` : ''}${km(d)} km`, s.x + 22, s.y - 8, { bold: true, color: far ? RED : WHITE });
-    this.text(far ? 'Out of range' : target ? (arm === 'buoy' ? 'Drop buoy' : 'Track this contact') : arm === 'buoy' ? 'Drop buoy' : arm === 'gun' ? `Shells land in ${Math.max(1, Math.round(d / 430))} s` : `Bearing ${pad3(bearing(headingTo(u, p)))}`, s.x + 22, s.y + 8, { size: 11, alpha: 0.9, color: far ? RED : WHITE });
+    const n = arm === 'missile' ? g.salvo(u) : 1; this.text(`${n > 1 ? `${n} missiles, ` : ''}${km(d)} km`, lx, s.y - 8, { bold: true, color: far ? RED : WHITE });
+    this.text(far ? 'Out of range' : target ? (arm === 'buoy' ? 'Drop buoy' : 'Track this contact') : arm === 'buoy' ? 'Drop buoy' : arm === 'gun' ? `Shells land in ${Math.max(1, Math.round(d / 430))} s` : `Bearing ${pad3(bearing(headingTo(u, p)))}`, lx, s.y + 8, { size: 11, alpha: 0.9, color: far ? RED : WHITE });
   }
 
-  /** False for anything that gets a marker on the frame instead. @param {{ x: number, y: number }} s */
-  inside(s) { const m = FRAME + 16; return s.x > m && s.x < (this.w ?? 0) - m && s.y > m && s.y < (this.h ?? 0) - m; }
+  /** False for anything that gets a marker on the frame instead, or next to the thumb plate that hides it. @param {{ x: number, y: number }} s */
+  inside(s) { const m = FRAME + 16; return s.x > m && s.x < (this.w ?? 0) - m && s.y > m && s.y < (this.h ?? 0) - m && !covered(s, this.game.plates); }
 
   /** Things you own or fear that are outside the view get a marker on the frame. */
   offscreen() {
@@ -431,7 +460,7 @@ export class Overlay {
     /** @param {number} x @param {number} z @param {string} label @param {string} color */
     const mark = (x, z, label, color) => {
       const s = this.at(x, 0, z); if (this.inside(s)) return;
-      const a = Math.atan2(s.y - h / 2, s.x - w / 2), k = Math.min(Math.abs((w / 2 - m) / Math.cos(a)), Math.abs((h / 2 - (Math.sin(a) > 0 ? g.panel + 18 : m)) / Math.sin(a))), p = { x: w / 2 + Math.cos(a) * k, y: h / 2 + Math.sin(a) * k };
+      const a = Math.atan2(s.y - h / 2, s.x - w / 2), k = Math.min(Math.abs((w / 2 - m) / Math.cos(a)), Math.abs((h / 2 - (Math.sin(a) > 0 ? g.panel + 18 : m)) / Math.sin(a))), edge = { x: w / 2 + Math.cos(a) * k, y: h / 2 + Math.sin(a) * k }, p = aside(covered(s, g.plates) ? s : edge, { x: w / 2, y: h / 2 }, g.plates);
       this.dart(p, a, color, false); const right = Math.cos(a) > 0; this.text(label, p.x + (right ? -12 : 12), p.y + 4, { align: right ? 'right' : 'left', size: 11, color });
     };
     for (const u of g.units) mark(u.x, u.z, u.name, WHITE);

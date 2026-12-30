@@ -54,7 +54,7 @@ test('markers at the edge point towards far places in every direction', () => {
   /** @type {Record<string, number>} */
   const seen = {}, o = Object.assign(Object.create(Overlay.prototype), { w: 800, h: 600, dart: (/** @type {unknown} */ _, /** @type {number} */ a) => { seen.a = a; }, text() {}, inside: () => false });
   for (const [x, z] of [[9000, 0], [0, 9000], [-9000, 9000], [0, -9000], [-9000, -9000]]) {
-    o.game = { view: camera(600), units: [{ x, z, name: 'u' }], panel: 138, session: { weapons: [], latest: null } }; o.offscreen();
+    o.game = { view: camera(600), units: [{ x, z, name: 'u' }], panel: 138, plates: [], session: { weapons: [], latest: null } }; o.offscreen();
     assert.ok(Math.cos(seen.a - Math.atan2(z, x)) > 0.9, `${x}, ${z} is marked at ${((seen.a * 180) / Math.PI).toFixed(0)} degrees`);
   }
 });

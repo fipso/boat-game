@@ -94,9 +94,9 @@ export class Session {
     const last = this.latest;
     if (!last) return [];
     // While paused, show the newest state so orders given then are visible at once.
-    const target = last.paused ? last.time : last.time - DELAY * last.scale;
+    const target = last.paused ? last.time : last.time - DELAY * Math.max(last.scale, 0.5); // slowed down, snapshots are further apart
     if (!last.paused) this.time += dt * last.scale;
-    if (Math.abs(target - this.time) > 1.2 * last.scale) this.time = target;
+    if (Math.abs(target - this.time) > 1.2 * Math.max(last.scale, 1)) this.time = target;
     else this.time += (target - this.time) * Math.min(1, dt * 4);
 
     /** @type {GameEvent[]} */

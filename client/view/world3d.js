@@ -152,6 +152,9 @@ export class World3D {
   /** Moves the sea with the cursor. @param {Vec2} from ground point grabbed @param {number} sx @param {number} sy */
   dragTo(from, sx, sy) { this.grab = from; const g = this.ground(sx, sy); this.anchor = null; this.cam.x = this.goal.x = this.cam.x + from.x - g.x; this.cam.z = this.goal.z = this.cam.z + from.z - g.z; this.placeCamera(); }
 
+  /** Two fingers hold a place on the sea. It stays between them while they zoom. @param {Vec2} from @param {number} H @param {number} sx @param {number} sy */
+  stretch(from, H, sx, sy) { this.cam.H = this.goal.H = clamp(H, MIN_VIEW, this.maxView); this.placeCamera(); this.dragTo(from, sx, sy); }
+
   /**
    * Close up, a ship at speed would leave the screen in seconds. So the camera sails with whichever
    * vessel of yours is nearest to the middle, and zooming or dragging works relative to it.

@@ -59,14 +59,14 @@ export class Match {
   receive(p, msg) {
     if (msg.t === 'cmd') this.world.command(p.side, msg.cmd);
     else if (msg.t === 'pause' && this.solo) this.paused = !!msg.on;
-    else if (msg.t === 'scale' && this.solo) this.scale = clamp(Math.round(msg.scale), 1, 4);
+    else if (msg.t === 'scale' && this.solo) this.scale = msg.scale < 1 && msg.scale > 0 ? 0.25 : clamp(Math.round(msg.scale) || 1, 1, 4); // a quarter while a finger aims
   }
 
   /** Runs as many fixed steps as real time asks for. @param {number} seconds */
   advance(seconds) {
     if (!this.paused) {
       this.debt = Math.min(this.debt + seconds * this.scale, 0.5 * this.scale);
-      while (this.debt >= TICK) { this.debt -= TICK; this.world.step(); this.tick++; if (this.tick % SNAPSHOT_EVERY === 0) this.broadcast(); }
+      while (this.debt >= TICK) { this.debt -= TICK; this.world.step(); this.tick++; if (this.scale < 1 || this.tick % SNAPSHOT_EVERY === 0) this.broadcast(); }
     } else this.broadcast();
   }
 
