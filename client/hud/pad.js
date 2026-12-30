@@ -1,5 +1,6 @@
 import { CREW, KNOT, km, PING, SPEED_LEVELS, TORPEDO, UNITS } from '../../shared/config.js';
 import { bearing, clamp, dist, headingTo } from '../../shared/math.js';
+import { Drum } from './drum.js';
 import { $, el, flag, ICON, MODE, PATTERN, rack, STATIONS, text } from './kit.js';
 import { helicopter, profile } from './profiles.js';
 import { around, frame, has, places, threat } from './thumbs.js';
@@ -21,6 +22,12 @@ const station = (/** @type {number} */ i, size = 20) => `<svg class="art line" w
 const HINT = { torpedo: '', missile: 'Tap a target. Pull the missile button up to send several.', gun: 'Tap a target.', buoy: 'Tap where to drop it.', helo: 'Tap where it should search.' };
 /** Pixels to pull for one more missile. */
 const NOTCH = 17;
+/** Pixels a finger may be next to a button and still press it. */
+const REACH = 24;
+/** iPads and Android give a page the whole screen when it asks. iPhones only do that for videos. */
+const doc = /** @type {Document & { webkitFullscreenEnabled?: boolean }} */ (document), WHOLE = !!(doc.fullscreenEnabled || doc.webkitFullscreenEnabled), IPHONE = !WHOLE && 'standalone' in navigator;
+/** Opened from the home screen, without a browser around it. */
+const alone = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || /** @type {{ standalone?: boolean }} */ (navigator).standalone === true;
 
 /**
  * The game under two thumbs. Ships and engine are on the left, weapons on the right, and the sea stays free in
@@ -41,37 +48,51 @@ export class Pad {
     this.keys = [];
     /** What the wheel offers right now. @type {Answer[]} */
     this.answers = [];
-    /** Engine order under the finger. @type {number | null} */
-    this.lever = null;
+    this.drum = new Drum(SPEED_LEVELS.map((l) => l.name), (level) => { for (const u of this.game.helms) this.game.session.order({ type: 'speed', unit: u.id, level }); });
+    /** Vessel the drum reads. @type {number | null} */
+    this.helm = null;
+    /** What the last touch landed on, for `?perf`. */
+    this.hit = '';
 
     this.el = el(`<div class="thumbs"><div class="ships"></div>
-      <div class="engine"><div class="pace"><b data-kn>0</b> kn</div><div class="din" title="How far away you can be heard"><i></i></div><div class="gears" role="group" aria-label="Engine order"><i class="lever"></i>${[...SPEED_LEVELS].reverse().map((l) => `<button>${l.name}</button>`).join('')}</div></div>
-      <div class="grid"></div><div class="crewbox"></div>
+      <div class="engine"><div class="pace"><b data-kn>0</b> kn</div><div class="din" title="How far away you can be heard"><i></i></div></div>
+      <i class="probe"></i><div class="grid"></div><div class="crewbox"></div>
       <div class="side"><button class="alarm" data-alarm><span></span><svg viewBox="0 0 8 14"><path d="M1 1l6 6-6 6"/></svg></button><div class="file"><b></b><span></span></div></div></div>`);
     this.hand = el(`<div class="thumbs hand"><div class="wheel" role="group" aria-label="Weapons"></div>
       <div class="launch"><div class="aims">${/** @type {TorpedoMode[]} */ (['direct', 'search', 'wait']).map((m) => `<button data-mode="${m}">${ICON[m]}<span>${MODE[m]}</span></button>`).join('')}</div><button class="fire" data-fire><b>Launch</b><span></span></button></div>
       <button class="cancel" data-cancel>Cancel</button><p class="hint glass"></p></div>`);
-    this.turn = el('<div class="turn glass"><div><svg viewBox="0 0 90 70"><rect class="was" x="8" y="4" width="32" height="58" rx="5"/><rect x="24" y="30" width="58" height="32" rx="5"/><path d="M52 8c14 0 20 6 20 16M66 18l6 7 6-7"/></svg><h2>Turn your phone sideways</h2><p>The sea needs the room. If the picture does not turn, switch off the rotation lock.</p></div></div>');
+    this.turn = el(`<div class="turn glass"><div><svg viewBox="0 0 90 70"><rect class="was" x="8" y="4" width="32" height="58" rx="5"/><rect x="24" y="30" width="58" height="32" rx="5"/><path d="M52 8c14 0 20 6 20 16M66 18l6 7 6-7"/></svg><h2>Turn your phone sideways</h2><p>The sea needs the room. ${WHOLE ? 'If the picture does not turn, tap here.' : 'If the picture does not turn, switch off the rotation lock.'}</p></div></div>`);
+    $(this.el, '.din').before(this.drum.el);
     hud.root.append(this.el, this.hand, this.turn);
 
     for (const box of [this.el, this.hand]) box.addEventListener('click', (e) => this.press(e));
     hud.orders.addEventListener('click', (e) => { if (this.on && !(/** @type {Element} */ (e.target).closest('button'))) hud.orders.classList.toggle('open'); });
-    this.bindGears(); this.bindCards();
+    this.drum.bind($(this.el, '.engine')); this.bindCards(); this.bindTaps();
     this.bindPull(this.el.querySelector('.grid') ?? this.el, '[data-arm=missile]', (from, x, y) => from.y - y, () => {});
     this.bindPull($(this.hand, '.wheel'), '[data-answer=missile]', (_, x, y) => { const h = this.game.hub(); return h ? Math.hypot(x - h.x, y - h.y) - h.r - 14 : 0; }, (x, y) => { const h = this.game.hub(), a = this.answers.find((o) => o.id === 'missile'); if (h && a && Math.hypot(x - h.x, y - h.y) > h.r * 0.5) this.answer(a); });
     hud.root.addEventListener('contextmenu', (e) => { if (this.game.touch) e.preventDefault(); });
 
     this.media = matchMedia('(pointer: coarse)'); this.media.addEventListener('change', () => hud.resize());
     // Phones only give the whole screen to a page that was just touched.
-    const fill = () => { if (!this.on || this.forced || this.asked || document.fullscreenElement || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) return; this.asked = true; document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {}); };
-    this.asked = false; addEventListener('click', (e) => { if (/** @type {Element} */ (e.target).closest('[data-start]')) fill(); }); addEventListener('pointerup', () => { if (!this.game.menu) fill(); });
+    this.tries = 0; addEventListener('click', (e) => { if (/** @type {Element} */ (e.target).closest('[data-start]')) this.fill(); }); addEventListener('pointerup', () => { if (!this.game.menu && this.tries < 3) this.fill(); });
+    this.turn.addEventListener('click', () => this.fill()); document.addEventListener('fullscreenchange', () => this.fit());
+    const full = el(`<button class="full" data-full aria-label="Full screen"><svg viewBox="0 0 16 16"><path d="M1.500 5.500v-4h4M10.500 1.500h4v4M14.500 10.500v4h-4M5.500 14.500h-4v-4"/></svg></button>`); full.addEventListener('click', (e) => { e.stopPropagation(); this.fill(); }); hud.clock.append(full);
+    // On an iPhone the page can't do it. Swiping it up puts the bar away, so there has to be something to swipe.
+    if (IPHONE && !alone()) { document.documentElement.classList.add('tall'); $(hud.title, '.row').after(el('<p class="bar touch">Swipe up to hide the address bar. For the whole screen, tap Share, then Add to Home Screen.</p>')); }
+  }
+
+  /** Takes the whole screen, sideways, where the browser allows it. */
+  fill() {
+    if (!this.on || this.forced || !WHOLE || document.fullscreenElement || alone()) return; this.tries++;
+    const root = /** @type {HTMLElement & { webkitRequestFullscreen?: () => void }} */ (document.documentElement); if (!root.requestFullscreen) { root.webkitRequestFullscreen?.(); return; }
+    root.requestFullscreen({ navigationUI: 'hide' }).then(() => { this.tries = 3; return /** @type {{ lock?: (o: string) => Promise<void> }} */ (/** @type {unknown} */ (screen.orientation)).lock?.('landscape'); }).catch(() => {});
   }
 
   // ---- size and shape
 
   /** Chooses between the two layouts, for a screen that was turned or resized. */
   fit() {
-    const g = this.game, root = this.hud.root, on = this.forced || this.media.matches, upright = on && innerWidth < 620 && innerHeight > innerWidth; this.on = on; flag(root, 'pad', on); flag(root, 'upright', upright); flag(document.documentElement, 'phone', on);
+    const g = this.game, root = this.hud.root, w = root.clientWidth, h = root.clientHeight, on = this.forced || this.media.matches, upright = on && w < 620 && h > w; this.on = on; g.fine = on ? 0.5 : 1; flag(root, 'pad', on); flag(root, 'upright', upright); flag(document.documentElement, 'phone', on); flag(root, 'windowed', on && WHOLE && !this.forced && !document.fullscreenElement && !alone()); flag(root, 'barred', IPHONE && Math.min(screen.width, screen.height) - h > 24);
     if (upright !== this.upright) {
       // Nobody can see the fight behind the notice, so the campaign waits.
       const s = g.session; this.upright = upright;
@@ -80,30 +101,35 @@ export class Pad {
     this.shape = ''; this.measure();
   }
 
+  /** What a screenshot of `?perf` from a phone should tell. */
+  report() {
+    if (!this.on) return ''; const r = this.hud.root, c = getComputedStyle(r), v = window.visualViewport;
+    return `\npage ${r.clientWidth} x ${r.clientHeight}   window ${innerWidth} x ${innerHeight}   screen ${screen.width} x ${screen.height} @${devicePixelRatio}${v && v.scale !== 1 ? `   zoomed ${v.scale.toFixed(2)}` : ''}\nedges ${c.getPropertyValue('--l') && [...'lrtb'].map((k) => { const n = /** @type {HTMLElement} */ ($(this.el, '.probe')); n.style.width = `var(--${k})`; return Math.round(n.offsetWidth); }).join(' ')}   scrolled ${Math.round(scrollY)}\ntouched ${this.hit || 'nothing yet'}`;
+  }
+
   /** Tells the chart what the plates cover, so names and markers stay clear of them. */
   measure() {
-    const g = this.game, shape = [this.on, g.menu, g.arm, !!g.aimed, g.target !== null, this.el.className, this.hud.orders.className, $(this.el, '.alarm').className, this.cls, innerWidth, innerHeight].join(); if (shape === this.shape) return; this.shape = shape;
+    const g = this.game, W = this.hud.root.clientWidth, H = this.hud.root.clientHeight, shape = [this.on, g.menu, g.arm, !!g.aimed, g.target !== null, this.el.className, this.hud.orders.className, $(this.el, '.alarm').className, this.cls, W, H].join(); if (shape === this.shape) return; this.shape = shape;
     const box = (/** @type {Element} */ n) => { const r = n.getBoundingClientRect(); return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }; }, big = (/** @type {{ x0: number, x1: number }} */ r) => r.x1 > r.x0;
-    g.plates = this.on && !g.menu ? [...this.cards.map((c) => c.el), $(this.el, '.engine'), ...this.keys.map((k) => k.el).filter((k) => !k.classList.contains('gone')), $(this.el, '.crewbox'), $(this.hand, '.launch'), this.hud.orders, this.hud.clock, $(this.el, '.alarm')].map(box).filter(big) : [];
-    const left = Math.max(0, ...g.plates.filter((r) => r.x1 < innerWidth * 0.5).map((r) => r.x1));
-    g.room = this.on ? { l: left, t: 44, r: innerWidth - $(this.el, '.side').getBoundingClientRect().right, b: innerHeight - $(this.el, '.ships').getBoundingClientRect().bottom } : { l: 0, t: 52, r: 0, b: g.panel };
+    g.plates = this.on && !g.menu ? [...this.cards.map((c) => c.el), $(this.el, '.engine'), ...this.keys.map((k) => k.el), $(this.el, '.crewbox'), $(this.hand, '.launch'), this.hud.orders, this.hud.clock, $(this.el, '.alarm')].map(box).filter(big) : [];
+    const left = Math.max(0, ...g.plates.filter((r) => r.x1 < W * 0.5).map((r) => r.x1));
+    g.room = this.on ? { l: left, t: 44, r: W - $(this.el, '.side').getBoundingClientRect().right, b: H - $(this.el, '.ships').getBoundingClientRect().bottom } : { l: 0, t: 52, r: 0, b: g.panel };
   }
 
   // ---- what is on the plates
 
   /** One card per vessel. Ten times a second the rest is kept up to date. @param {UnitView[]} units */
   deal(units) {
-    this.dealt = units.map((u) => u.id).join(); const fleet = units.map((u) => /** @type {ShipClass} */ (u.cls));
+    this.dealt = units.map((u) => u.id).join(); 
     this.cards = units.map((u) => ({ id: u.id, el: el(`<button class="ship" data-unit="${u.id}"><span class="cap"><span>${u.name}</span><span class="note num"></span></span>${profile(u.cls, `pad${u.id}`)}<span class="duty">${STATIONS.map((s) => `<i data-duty="${s.id}"></i>`).join('')}</span></button>`) }));
     $(this.el, '.ships').replaceChildren(...this.cards.map((c) => c.el));
-    this.keys = places(fleet).map(({ key, col, row }) => ({ key, el: /** @type {HTMLButtonElement} */ (el(`<button class="k" style="grid-area:${row + 1}/${col + 1}" ${key === 'tow' ? 'data-tow' : key === 'ping' ? 'data-ping' : key === 'crew' ? 'data-more' : `data-arm="${key}"`}><span class="pic"></span><span class="lbl">${NAME[key]}</span></button>`)) }));
-    $(this.el, '.grid').replaceChildren(...this.keys.map((k) => k.el));
   }
-  /** Pictures that depend on the vessel. @param {ShipClass} cls */
+  /** Buttons for what a vessel has. @param {ShipClass} cls */
   dress(cls) {
     this.cls = cls; const s = UNITS[cls];
+    this.keys = places(cls).map(({ key, col, row, wide }) => ({ key, el: /** @type {HTMLButtonElement} */ (el(`<button class="k" style="grid-area:${row + 1}/${wide ? '1/auto/-1' : col + 1}" ${key === 'tow' ? 'data-tow' : key === 'ping' ? 'data-ping' : key === 'crew' ? 'data-more' : `data-arm="${key}"`}><span class="pic"></span><span class="lbl">${NAME[key]}</span></button>`)) }));
+    $(this.el, '.grid').replaceChildren(...this.keys.map((k) => k.el));
     for (const { key, el: b } of this.keys) {
-      flag(b, 'gone', !has(cls, key)); if (!has(cls, key)) continue;
       $(b, '.pic').innerHTML = key === 'torpedo' ? tubes(s.tubes) : key === 'missile' ? `${missiles(s.missiles)}<b class="drum num"></b>` : key === 'buoy' ? rack(s.buoys, s.buoys > 4 ? 5 : 4, 7).replaceAll('<rect', '<rect rx="3.500"') : key === 'helo' ? helicopter('padfuel') : key === 'crew' ? station(0) : DRAW[key];
     }
     $(this.el, '.crewbox').innerHTML = `<div class="cap"><span></span><span class="key"></span></div><div class="jobs">${STATIONS.map((o, i) => `<button data-job="${o.id}">${station(i, 22)}<span>${o.name}</span><em>${CREW[o.id].length > 1 ? '<i></i>'.repeat(3) : ''}</em></button>`).join('')}</div>
@@ -131,15 +157,14 @@ export class Pad {
   }
   /** @param {UnitView} u */
   engine(u) {
-    const at = this.lever ?? u.level; text($(this.el, '[data-kn]'), String(Math.round(u.v / KNOT))); /** @type {HTMLElement} */ ($(this.el, '.gears .lever')).style.transform = `translateY(${(SPEED_LEVELS.length - 1 - at) * 100}%)`;
-    this.el.querySelectorAll('.gears button').forEach((b, i) => flag(b, 'on', i === SPEED_LEVELS.length - 1 - at));
+    if (u.id !== this.helm) { this.helm = u.id; this.drum.swap(u.level); } else this.drum.show(u.level, performance.now()); text($(this.el, '[data-kn]'), String(Math.round(u.v / KNOT)));
     const din = /** @type {HTMLElement} */ ($(this.el, '.din')); /** @type {HTMLElement} */ (din.firstElementChild).style.width = `${Math.round(u.heard * 100)}%`; flag(din, 'loud', u.heard > 0.64);
   }
   /** @param {UnitView} u */
   weapons(u) {
     const g = this.game;
     for (const { key, el: b } of this.keys) {
-      if (!has(u.cls, key)) continue; const lbl = $(b, '.lbl'), count = (/** @type {number} */ left, /** @type {number} */ next) => b.querySelectorAll('rect').forEach((n, i, all) => { const lit = Math.ceil((left / total(u, key)) * all.length); flag(n, 'empty', i >= lit); flag(n, 'next', i < lit && i >= lit - next); });
+      const lbl = $(b, '.lbl'), count = (/** @type {number} */ left, /** @type {number} */ next) => b.querySelectorAll('rect').forEach((n, i, all) => { const lit = Math.ceil((left / total(u, key)) * all.length); flag(n, 'empty', i >= lit); flag(n, 'next', i < lit && i >= lit - next); });
       flag(b, 'on', key === 'crew' ? this.el.classList.contains('more') : key === 'tow' ? !!u.tow?.on : g.arm === key);
       if (key === 'torpedo') { text(lbl, `Torpedo ${u.torpedoes}`); b.disabled = !u.torpedoes; loads(b, u); }
       else if (key === 'missile') { const n = g.salvo(u); count(u.missiles, n); text($(b, '.drum'), n > 1 ? `×${n}` : ''); text(lbl, `Missile ${u.missiles}`); b.disabled = !u.missiles; }
@@ -181,8 +206,8 @@ export class Pad {
     text($(this.el, '.file b'), known); const where = u ? `${km(dist(u, c))} km, bearing ${String(bearing(headingTo(u, c))).padStart(3, '0')}°` : '', how = !c.live ? `Lost ${Math.round(c.age)} s ago` : c.domain === 'land' ? '' : g.isFixed(c) ? `${Math.round(c.v / KNOT)} kn, heading ${String(bearing(c.h)).padStart(3, '0')}°` : `Known to ±${km(c.err)} km`;
     text($(this.el, '.file span'), [where, how].filter(Boolean).join('\n'));
   }
-  /** Keeps the wheel on its enemy. Runs every frame. */
-  place() { const h = this.game.hub(); if (!h) return; /** @type {HTMLElement} */ ($(this.hand, '.wheel')).style.transform = `translate(${h.x}px, ${h.y}px)`; }
+  /** Keeps the wheel on its enemy and the drum rolling. Runs every frame. @param {number} dt */
+  place(dt) { if (this.on) this.drum.tick(dt); const h = this.game.hub(); if (!h) return; /** @type {HTMLElement} */ ($(this.hand, '.wheel')).style.transform = `translate(${h.x}px, ${h.y}px)`; }
   /** @param {Answer} a */
   answer(a) { const c = this.game.foe; if (c) this.game.reply(a, c); this.hud.refresh(); }
   /** The launch plate. */
@@ -212,24 +237,37 @@ export class Pad {
 
   /** Pulling a button of missiles sends more of them. @param {Element} box @param {string} sel @param {(from: { x: number, y: number }, x: number, y: number) => number} far how far it is pulled @param {(x: number, y: number) => void} done */
   bindPull(box, sel, far, done) {
-    /** @type {{ x: number, y: number, n: number, moved: boolean } | null} */
+    /** @type {{ x: number, y: number, n: number, moved: boolean, pulled: boolean } | null} */
     let from = null;
     const at = (/** @type {Event} */ e) => /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest(sel));
-    box.addEventListener('pointerdown', (ev) => { const e = /** @type {PointerEvent} */ (ev), b = at(e), u = this.game.picked.find((o) => o.missiles); if (!b || !u || b.classList.contains('off')) return; from = { x: e.clientX, y: e.clientY, n: this.game.salvo(u), moved: false }; b.setPointerCapture(e.pointerId); });
+    box.addEventListener('pointerdown', (ev) => { const e = /** @type {PointerEvent} */ (ev), b = at(e), u = this.game.picked.find((o) => o.missiles); if (!b || !u || b.classList.contains('off')) return; from = { x: e.clientX, y: e.clientY, n: this.game.salvo(u), moved: false, pulled: false }; b.setPointerCapture(e.pointerId); });
     box.addEventListener('pointermove', (ev) => {
       const e = /** @type {PointerEvent} */ (ev), u = this.game.picked.find((o) => o.missiles); if (!from || !u) return; from.moved ||= Math.hypot(e.clientX - from.x, e.clientY - from.y) > 12; if (!from.moved) return;
-      const n = from.n + Math.trunc(far(from, e.clientX, e.clientY) / NOTCH), by = clamp(n, 1, u.missiles) - this.game.salvo(u); if (by) { this.game.changeSalvo(by); navigator.vibrate?.(6); this.hud.refresh(); }
+      const n = from.n + Math.trunc(far(from, e.clientX, e.clientY) / NOTCH), by = clamp(n, 1, u.missiles) - this.game.salvo(u); if (by) { from.pulled = true; this.game.changeSalvo(by); navigator.vibrate?.(6); this.hud.refresh(); }
     });
-    box.addEventListener('pointerup', (ev) => { const e = /** @type {PointerEvent} */ (ev), f = from; from = null; if (f?.moved) { this.pulled = performance.now(); done(e.clientX, e.clientY); } });
+    box.addEventListener('pointerup', (ev) => { const e = /** @type {PointerEvent} */ (ev), f = from; from = null; if (f?.pulled) { this.pulled = performance.now(); done(e.clientX, e.clientY); } });
     box.addEventListener('pointercancel', () => { from = null; });
   }
-  /** The engine lever goes where the finger is, and the order is given when it lets go. */
-  bindGears() {
-    const box = /** @type {HTMLElement} */ ($(this.el, '.gears')), top = SPEED_LEVELS.length - 1;
-    const read = (/** @type {PointerEvent} */ e) => { const r = box.getBoundingClientRect(), was = this.lever; this.lever = clamp(top - Math.floor(((e.clientY - r.top) / r.height) * SPEED_LEVELS.length), 0, top); if (was !== null && was !== this.lever) navigator.vibrate?.(6); if (this.game.lead) this.engine(this.game.lead); };
-    box.addEventListener('pointerdown', (e) => { box.setPointerCapture(e.pointerId); read(e); }); box.addEventListener('pointermove', (e) => { if (this.lever !== null) read(e); });
-    box.addEventListener('pointerup', () => { const level = this.lever; this.lever = null; if (level !== null) for (const u of this.game.helms) this.game.session.order({ type: 'speed', unit: u.id, level }); });
-    box.addEventListener('pointercancel', () => { this.lever = null; });
+  /**
+   * Presses buttons from the touch itself. A browser only sends its own click for one clean tap: not while another
+   * finger rests on the glass, and not when the finger slips a little.
+   */
+  bindTaps() {
+    /** @type {Map<number, HTMLElement>} */
+    const down = new Map(); let tapped = -1e9; const root = this.hud.root;
+    const near = (/** @type {HTMLElement} */ b, /** @type {PointerEvent} */ e) => { const r = b.getBoundingClientRect(); return Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom)); };
+    /** Sheets and the sliders scroll or drag, there the browser's click is right. @returns {HTMLElement | null} @param {PointerEvent} e */
+    const under = (e) => {
+      const t = /** @type {Element} */ (e.target); if (e.pointerType === 'mouse' || t.closest('.sheet, .mixer label')) return null;
+      // Between two buttons, or between a button and the edge of the screen, the nearer one is meant.
+      const box = t.closest('.grid, .ships'); if (box && box === t) return [.../** @type {NodeListOf<HTMLElement>} */ (box.querySelectorAll('button'))].sort((a, b) => near(a, e) - near(b, e))[0] ?? null;
+      return t.closest('button, .orders, .turn');
+    };
+    root.addEventListener('pointerdown', (e) => { const b = under(e); this.hit = `${b ? (b.textContent || b.ariaLabel || '').trim().slice(0, 14) : /** @type {Element} */ (e.target).id || /** @type {Element} */ (e.target).getAttribute('class')} at ${Math.round(e.clientX)}, ${Math.round(e.clientY)}`; if (!b) return; down.set(e.pointerId, b); flag(b, 'down', true); });
+    const lift = (/** @type {PointerEvent} */ e, /** @type {boolean} */ press) => { const b = down.get(e.pointerId); if (!b) return; down.delete(e.pointerId); flag(b, 'down', false); if (!press) return; tapped = performance.now(); if (near(b, e) < REACH && b.isConnected) b.click(); };
+    root.addEventListener('pointerup', (e) => lift(e, true)); root.addEventListener('pointercancel', (e) => lift(e, false));
+    // The browser's click for the same touch comes right after.
+    root.addEventListener('click', (e) => { if (e.isTrusted && performance.now() - tapped < 600 && !/** @type {Element} */ (e.target).closest('.sheet, .mixer label')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   }
   /** Holding a card adds its vessel to the selection, or takes it out. */
   bindCards() {

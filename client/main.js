@@ -4,6 +4,7 @@ import { Sound } from './audio/sound.js';
 import { chosen, setSail } from './campaign.js';
 import { Game } from './game.js';
 import { Hud } from './hud/hud.js';
+import { opening } from './hud/thumbs.js';
 import { bindInput } from './input.js';
 import { Meter } from './meter.js';
 import { localTransport, Session, socketTransport } from './net.js';
@@ -28,21 +29,24 @@ async function boot() {
   const game = new Game(session, view, terrain), overlay = new Overlay(byId('ink'), game), sound = new Sound(game), hud = new Hud(byId('hud'), game, sound);
   const glide = bindInput(sea, game, { help: () => hud.toggleHelp(), pause: () => hud.togglePause(), shut: () => hud.pad.shut() });
 
-  const meter = new Meter(view, () => view.resize(innerWidth, innerHeight, meter.scale));
-  const fit = () => { meter.fit(); overlay.resize(innerWidth, innerHeight); hud.resize(); };
-  addEventListener('resize', fit); fit();
+  // Phones tell the window's size too early or wrongly while the address bar moves or the screen turns. What the page really covers is always right.
+  const page = byId('hud'), meter = new Meter(view, () => view.resize(page.clientWidth, page.clientHeight, meter.scale));
+  const fit = () => { meter.fit(); overlay.resize(page.clientWidth, page.clientHeight); hud.resize(); };
+  let moved = false; const later = () => { moved = true; }; // resizing clears the picture, so it waits for the next frame
+  addEventListener('resize', later); new ResizeObserver(later).observe(page); fit();
+  meter.note = () => hud.pad.report();
   if (meter.software) hud.warn('This browser is drawing without your graphics card, so the game will be slow. Turn on graphics acceleration in the browser settings, then check chrome://gpu.');
 
   // Vessels that start far apart don't fit the title picture together, so it shows the first and whoever is near.
   const group = (session.latest?.units ?? []).filter((u, _, all) => dist(u, all[0]) < 500), mid = { x: group.reduce((a, u) => a + u.x, 0) / group.length, z: group.reduce((a, u) => a + u.z, 0) / group.length };
   view.cam = { x: mid.x - 190, z: mid.z - 190, H: 1150 }; view.goal = { ...view.cam };
   session.pause(true);
-  hud.open(welcome.mission, () => { game.menu = false; session.pause(false); game.select([group[0].id]); view.lookAt(mid.x + 90, mid.z + 40, 900); if (hud.pad.on && session.latest && session.latest.time < 60) game.muster(session.latest.units); }, welcome.canPause && setSail(welcome.mission.id));
+  hud.open(welcome.mission, () => { game.menu = false; session.pause(false); game.select([group[0].id]); if (hud.pad.on) { const v = opening(group, view); view.lookAt(v.x, v.z, v.H); } else view.lookAt(mid.x + 90, mid.z + 40, 900); if (hud.pad.on && session.latest && session.latest.time < 60) game.muster(session.latest.units); }, welcome.canPause && setSail(welcome.mission.id));
 
   let last = performance.now();
   /** @param {number} now */
   const frame = (now) => {
-    requestAnimationFrame(frame);
+    requestAnimationFrame(frame); if (moved) { moved = false; fit(); }
     const real = Math.max(0, (now - last) / 1000), dt = Math.min(0.1, real), before = session.time; last = now;
     for (const e of session.advance(dt)) {
       view.handle(e); hud.handle(e); sound.handle(e);

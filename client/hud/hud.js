@@ -20,7 +20,7 @@ const TOUCH = [
   ['Pull the missile out', 'On the wheel or on its button, sends several at once.'], ['Pull a submarine', 'Down to dive, up to surface.'],
   ['Drag, pinch', 'Move the view, zoom.'], ['Double tap a ship', 'Fly in close. The view sails along with it.'],
   ['Torpedo', 'Drag both handles, then launch. Offline, time slows down.'], ['Press while armed', 'Shows where the shot goes. Let go to fire.'],
-  ['A second finger', 'Takes back what the first one was doing.'], ['Tap with two fingers', 'Pause. You can still give orders.'],
+  ['Speed drum', 'Roll it up for more, or tap an order on it.'], ['Two fingers', 'Tap to pause. It also cancels what one finger began.'],
   ['Press another ship', 'The selected vessels follow it.'], ['Crew', 'Radar, air defence, and what the crew does by itself.'],
 ];
 
@@ -121,7 +121,7 @@ export class Hud {
   }
   togglePause() { const s = this.game.session.latest; if (s && this.game.session.welcome?.canPause) this.game.session.pause(!s.paused); }
   /** Fits the console on narrow screens. */
-  resize() { const w = $(this.console, '.plate').scrollWidth || 1180, s = Math.min(1, (innerWidth - 24) / w); document.documentElement.style.setProperty('--s', String(s)); this.pad.fit(); this.game.panel = this.pad.on ? 0 : 138 * s; }
+  resize() { const w = $(this.console, '.plate').scrollWidth || 1180, s = Math.min(1, (this.root.clientWidth - 24) / w); document.documentElement.style.setProperty('--s', String(s)); this.pad.fit(); this.game.panel = this.pad.on ? 0 : 138 * s; }
 
   /** A line on the title card. @param {string} words */
   warn(words) { const p = el('<p class="warn"></p>'); p.textContent = words; $(this.title, '.lead').after(p); }
@@ -151,7 +151,7 @@ export class Hud {
   }
 
   /** @param {number} dt */
-  update(dt) { this.placeTag(); this.pad.place(); this.wait -= dt; if (this.wait > 0 || this.game.menu) return; this.wait = 0.1; this.refresh(); }
+  update(dt) { this.placeTag(); this.pad.place(dt); this.wait -= dt; if (this.wait > 0 || this.game.menu) return; this.wait = 0.1; this.refresh(); }
 
   placeTag() {
     const g = this.game, w = g.fish === null ? undefined : g.session.weapons.find((o) => o.id === g.fish), on = w?.state === 'sleep';

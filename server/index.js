@@ -10,7 +10,7 @@ import { missions } from './missions/index.js';
 /** Online host. Serves the built client and runs one match per room code. */
 const DIST = join(fileURLToPath(new URL('.', import.meta.url)), '../dist');
 /** @type {Record<string, string>} */
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const MAX_ROOMS = 50;
 
 /** @param {number} port */

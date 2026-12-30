@@ -73,7 +73,7 @@ export class Sound {
       data.channels.forEach((/** @type {Float32Array<ArrayBuffer>} */ c, /** @type {number} */ i) => b.copyToChannel(c, i)); this.bank[/** @type {Recipe} */ (data.name)] = b;
     };
     // Browsers only allow sound after the first click or key.
-    const wake = () => { if (!this.ctx) { this.ctx = new AudioContext(); this.begin(); } if (this.ctx.state === 'suspended' && !document.hidden) void this.ctx.resume(); };
+    const wake = () => { if (!this.ctx) { this.ctx = new AudioContext(); this.begin(); } if (this.ctx.state === 'suspended' && !document.hidden) void this.ctx.resume().catch(() => {}); };
     for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, wake, true); // a finger only counts once it lifts
     document.addEventListener('visibilitychange', () => { if (this.ctx) void (document.hidden ? this.ctx.suspend() : this.ctx.resume()); });
   }

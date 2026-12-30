@@ -61,6 +61,8 @@ export class Game {
     this.rate = null;
     /** Parts of the screen that lie under the thumb plates. @type {{ x0: number, y0: number, x1: number, y1: number }[]} */
     this.plates = [];
+    /** How small a vessel may be drawn before a symbol stands in for it, compared to a desktop. Phones are held closer and have finer screens. */
+    this.fine = 1;
     /** Edges of the screen the wheel keeps clear of. */
     this.room = { l: 0, t: 0, r: 0, b: 0 };
   }

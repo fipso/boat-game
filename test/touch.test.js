@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Fingers, HOLD } from '../client/fingers.js';
 import { Game } from '../client/game.js';
-import { aside, covered, frame, has, places, threat } from '../client/hud/thumbs.js';
+import { Roll } from '../client/hud/drum.js';
+import { aside, covered, frame, has, opening, places, threat } from '../client/hud/thumbs.js';
 import { Session } from '../client/net.js';
 import { bindTouch } from '../client/touch.js';
 import { Match } from '../server/match.js';
@@ -46,15 +47,32 @@ test('a second finger takes back what the first was doing', () => {
 
 // ---- the buttons
 
-const FLEETS = Object.values(missions).flatMap((m) => [m.units.blue, m.units.red]).map((side) => side.map((u) => u.cls));
-
-test('every weapon of a fleet has one place, and ping and crew are always at the bottom', () => {
-  for (const fleet of FLEETS) {
-    const all = places(fleet), spots = new Set(all.map((p) => `${p.col},${p.row}`)), low = Math.max(...all.map((p) => p.row));
-    assert.equal(spots.size, all.length, `two buttons share a place: ${fleet}`); assert.ok(low <= 4, `${low + 1} rows do not fit on a phone: ${fleet}`);
+test('the buttons of every vessel stand close together, with ping and crew at the bottom', () => {
+  for (const cls of /** @type {ShipClass[]} */ (['destroyer', 'frigate', 'corvette', 'attackSub', 'dieselSub'])) {
+    const all = places(cls), low = Math.max(...all.map((p) => p.row)), wide = all.filter((p) => p.wide); assert.ok(low < 4, `${low + 1} rows do not fit on a phone: ${cls}`);
+    assert.equal(new Set(all.map((p) => `${p.col},${p.row}`)).size, all.length, `two buttons share a place: ${cls}`); assert.equal(all.length + wide.length, (low + 1) * 2, `there is a gap: ${cls}`);
     assert.deepEqual(all.filter((p) => p.row === low).map((p) => p.key), ['ping', 'crew']);
-    for (const cls of fleet) for (const key of /** @type {const} */ (['torpedo', 'missile', 'gun', 'buoy', 'helo', 'tow'])) if (has(cls, key)) assert.ok(all.some((p) => p.key === key), `${cls} has no button for its ${key}`);
+    for (const key of /** @type {const} */ (['torpedo', 'missile', 'gun', 'buoy', 'helo', 'tow'])) assert.equal(all.some((p) => p.key === key), has(cls, key), `${cls}: ${key}`);
+    const m = all.find((p) => p.key === 'missile'); if (m && !m.wide) assert.equal(m.col, 1, `the missiles of the ${cls} are on the other side`);
   }
+});
+
+test('the engine drum follows the finger, stops on an order and does not jump back while the ship answers', () => {
+  /** @type {number[]} */
+  const said = []; let clicks = 0; const d = new Roll(3, (n) => said.push(n), () => { clicks++; }), roll = (/** @type {number} */ s) => { for (let i = 0; i < s * 60; i++) d.tick(1 / 60); };
+  d.swap(2); d.press(1, 300, 0); for (let i = 1; i <= 10; i++) d.move(1, 300 - i * 3, i * 40); assert.ok(d.at > 2.9 && d.at < 3.1, `rolled up 30 pixels it stands at ${d.at}`); assert.equal(clicks, 1); d.lift(1, 600); assert.deepEqual(said, [3]);
+  // Snapshots with the old order still come in. The drum must never move back towards it.
+  let low = d.at; for (let i = 0; i < 30; i++) { d.show(2, 600 + i * 16); d.tick(1 / 60); low = Math.min(low, d.at); } assert.ok(low > 2.9, `it jumped back to ${low}`);
+  d.show(3, 1200); d.show(1, 1300); roll(1); assert.equal(d.at, 1, 'once confirmed, it shows what the ship does');
+  d.press(1, 300, 2000); d.move(1, 420, 2020); d.lose(); roll(1); assert.equal(d.at, 1); assert.deepEqual(said, [3], 'a finger that was taken away orders nothing');
+});
+
+test('the drum can be flicked to an end and tapped one step', () => {
+  /** @type {number[]} */
+  const said = []; const d = new Roll(3, (n) => said.push(n), () => {}); d.swap(0);
+  d.press(1, 300, 0); d.move(1, 285, 16); d.move(1, 262, 32); d.move(1, 236, 48); d.lift(1, 56); assert.deepEqual(said.splice(0), [3]); for (let i = 0; i < 60; i++) d.tick(1 / 60); assert.equal(d.at, 3);
+  d.press(1, 300, 1000); d.lift(1, 1050, -25); assert.deepEqual(said.splice(0), [2], 'a tap above the middle'); d.press(1, 300, 2000); d.lift(1, 2050, 3); assert.deepEqual(said, [], 'a tap on the order that is given');
+  d.press(1, 300, 3000); d.move(1, 900, 3300); assert.ok(d.at > -6 && d.at < 0, 'it gives at the end'); d.lift(1, 3900); assert.deepEqual(said, [0]);
 });
 
 test('markers move out from under the plates, and stay where they were otherwise', () => {
@@ -69,6 +87,13 @@ test('the alarm tells what arrives first, and shows it together with its victim'
   const t = threat(units, [w(1, 'torpedo', 900), w(2, 'missile', 1500), w(3, 'missile', 1600)]); assert.ok(t);
   assert.equal(t.kind, 'missile'); assert.equal(t.count, 2); assert.equal(t.at.id, 2); assert.equal(t.bearing, 90);
   const f = frame(t.at, t.unit, 400); assert.ok(f.H * 0.9 > dist(t.at, t.unit), 'both have to fit');
+});
+
+test('every mission opens with the group between the plates', () => {
+  for (const m of Object.values(missions)) for (const [width, height] of [[844, 390], [750, 340], [844, 290], [667, 375]]) {
+    const [a, ...rest] = m.units.blue, group = [a, ...rest.filter((u) => dist(u, a) < 500)], v = opening(group, { width, height }), k = height / v.H;
+    for (const u of group) { const x = width / 2 + (u.x - v.x) * k, y = height / 2 + (u.z - v.z) * k; assert.ok(x > 226 && x < width - 154 && y > 50 && y < height - 16, `${m.id}, ${u.name} at ${Math.round(x)}, ${Math.round(y)} of ${width} x ${height}`); }
+  }
 });
 
 // ---- orders

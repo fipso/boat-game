@@ -4,8 +4,10 @@ import { bearing, dist, headingTo, TAU } from '../../shared/math.js';
 
 /** Everything the phone layout works out without touching the page. */
 
-/** The buttons under the right thumb, top row first. What few vessels have is at the top, where a gap does not show. */
-const KEYS = /** @type {const} */ (['helo', 'tow', 'torpedo', 'missile', 'gun', 'buoy']);
+/** The buttons under the right thumb, the ones used most nearest to it. Ping and crew are what every vessel has, and sit below them. */
+const KEYS = /** @type {const} */ (['torpedo', 'missile', 'gun', 'buoy', 'helo', 'tow']);
+/** Those that stand on the right when they share a row, so they are found on the same side on most vessels. @type {Set<string>} */
+const RIGHT = new Set(['missile', 'buoy', 'tow']);
 /** @typedef {typeof KEYS[number] | 'ping' | 'crew'} Key */
 /** @typedef {{ x0: number, y0: number, x1: number, y1: number }} Rect */
 
@@ -14,15 +16,14 @@ export function has(cls, key) {
   const s = UNITS[cls]; return key === 'torpedo' ? s.tubes > 0 : key === 'missile' ? s.missiles > 0 : key === 'gun' ? s.gun > 0 : key === 'buoy' ? s.buoys > 0 : key === 'helo' ? !!s.pad : key === 'tow' ? !!s.tow : true;
 }
 /**
- * Gives every button of a fleet its own place in two columns, so none of them moves when another vessel is
- * picked. Ping and crew are what every vessel has, and sit in the lowest row.
- * @param {ShipClass[]} fleet @returns {{ key: Key, col: number, row: number }[]}
+ * Stacks the buttons of a vessel in two columns from the bottom up, without gaps. One that is left over takes the whole row.
+ * @param {ShipClass} cls @returns {{ key: Key, col: number, row: number, wide: boolean }[]}
  */
-export function places(fleet) {
-  /** @type {Key[]} */
-  const keys = KEYS.filter((k) => fleet.some((c) => has(c, k))); const rows = Math.ceil(keys.length / 2);
-  // With an odd number the gap is at the top left, furthest from the thumb.
-  return [...keys.map((key, i) => { const n = i + (keys.length % 2); return { key, col: n % 2, row: Math.floor(n / 2) }; }), { key: /** @type {Key} */ ('ping'), col: 0, row: rows }, { key: /** @type {Key} */ ('crew'), col: 1, row: rows }];
+export function places(cls) {
+  /** @type {Key[][]} */
+  const rows = [['ping', 'crew']], keys = KEYS.filter((k) => has(cls, k));
+  for (let i = 0; i < keys.length; i += 2) { const [a, b] = keys.slice(i, i + 2); rows.unshift(b && RIGHT.has(a) && !RIGHT.has(b) ? [b, a] : b ? [a, b] : [a]); }
+  return rows.flatMap((r, row) => r.map((key, col) => ({ key, col, row, wide: r.length === 1 })));
 }
 
 /**
@@ -57,3 +58,10 @@ export function aside(p, mid, plates, gap = 14) {
 }
 /** Where to look so that a threat and the vessel it is coming for are both in view, and from how high. @param {Vec2} a @param {Vec2} b @param {number} H now */
 export const frame = (a, b, H) => ({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, H: Math.min(Math.max(H, dist(a, b) * 2.2), 9000) });
+/** Where to look at the start, so the vessels stand between the thumb plates and as large as they can. @param {Vec2[]} group @param {{ width: number, height: number }} screen */
+export function opening(group, { width, height }) {
+  const span = (/** @type {number[]} */ v) => ({ mid: (Math.min(...v) + Math.max(...v)) / 2, len: Math.max(...v) - Math.min(...v) }), x = span(group.map((u) => u.x)), z = span(group.map((u) => u.z));
+  // Pixels the plates take on each side, and metres that stay free around the outermost vessels.
+  const l = 230, r = 160, t = 50, b = 20, k = Math.min((width - l - r) / (x.len + 240), (height - t - b) / (z.len + 150)), H = Math.min(Math.max(height / k, 440), 1600), m = H / height;
+  return { x: x.mid - ((l - r) / 2) * m, z: z.mid - ((t - b) / 2) * m, H };
+}

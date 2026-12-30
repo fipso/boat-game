@@ -188,7 +188,7 @@ export class Overlay {
     if (i >= path.length - 1 && u.v < 1) return;
     const on = g.selected.includes(u.id), bow = UNITS[u.cls].length * 0.5; this.trace([{ x: u.x + Math.cos(u.h) * bow, z: u.z + Math.sin(u.h) * bow }, ...path.slice(i + 1).filter((p) => dist(p, u) > bow)]); this.stroke(WHITE, 1.25, on ? 0.85 : 0.3, [6, 6]);
     const a = path[path.length - 2] ?? u, b = path[path.length - 1], px = this.pxLength(u.cls);
-    if (on && dist(u, b) > 60) { if (px > 26) { this.hullPath(u.cls, b.x, b.z, headingTo(a, b)); this.stroke(WHITE, 1, 0.6); } else { const s = this.at(b.x, 0, b.z); this.c.beginPath(); this.c.arc(s.x, s.y, 4, 0, TAU); this.stroke(WHITE, 1.25, 0.8); } }
+    if (on && dist(u, b) > 60) { if (px > 26 * this.game.fine) { this.hullPath(u.cls, b.x, b.z, headingTo(a, b)); this.stroke(WHITE, 1, 0.6); } else { const s = this.at(b.x, 0, b.z); this.c.beginPath(); this.c.arc(s.x, s.y, 4, 0, TAU); this.stroke(WHITE, 1.25, 0.8); } }
   }
   /** The cable of the towed sonar, trailing where the ship came from. The thick end listens. @param {UnitView} u @param {number} out */
   cable(u, out) {
@@ -210,7 +210,7 @@ export class Overlay {
     const g = this.game, m = g.moving; if (!m) return;
     for (const p of g.plans) {
       this.trace([p.unit, ...p.path]); this.stroke(WHITE, 1.5, 0.95, [6, 6]);
-      if (this.pxLength(p.unit.cls) > 26) { this.hullPath(p.unit.cls, p.end.x, p.end.z, p.end.h); this.stroke(WHITE, 1.25, 0.9); } else this.glyph(this.at(p.end.x, 0, p.end.z), p.end.h, WHITE, true, 0.9);
+      if (this.pxLength(p.unit.cls) > 26 * this.game.fine) { this.hullPath(p.unit.cls, p.end.x, p.end.z, p.end.h); this.stroke(WHITE, 1.25, 0.9); } else this.glyph(this.at(p.end.x, 0, p.end.z), p.end.h, WHITE, true, 0.9);
     }
     const lead = g.plans[0]; if (!lead) return;
     const s = this.at(m.to.x, 0, m.to.z), len = lead.path.length * 24;
@@ -226,11 +226,11 @@ export class Overlay {
 
   /** @param {UnitView} u */
   vessel(u) {
-    const g = this.game, spec = UNITS[u.cls], on = g.selected.includes(u.id), px = this.pxLength(u.cls), top = this.at(u.x, 0, u.z), edge = this.edge(px), small = 1 - smoothstep(22, 34, px), c = this.c;
+    const g = this.game, spec = UNITS[u.cls], on = g.selected.includes(u.id), px = this.pxLength(u.cls), top = this.at(u.x, 0, u.z), edge = this.edge(px), small = 1 - smoothstep(22 * g.fine, 34 * g.fine, px), c = this.c;
     const dive = g.diving?.id === u.id, hot = !g.arm && !g.moving && g.mouse.over && g.unitAt(g.mouse.x, g.mouse.y)?.id === u.id;
     if (spec.sub) this.depthLine(u, top, on, dive, hot, small);
-    else if (on && px > 26) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1.4, 0.95 * edge); }
-    else if (hot && px > 26) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1, 0.5 * edge); }
+    else if (on && px > 26 * g.fine) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1.4, 0.95 * edge); }
+    else if (hot && px > 26 * g.fine) { this.hullPath(u.cls, u.x, u.z, u.h, 4, 3); this.stroke(WHITE, 1, 0.5 * edge); }
     if (small > 0) {
       c.save(); c.globalAlpha = small; this.glyph(top, u.h, WHITE, spec.sub, on ? 1.15 : 0.95);
       if (on) { c.beginPath(); c.arc(top.x, top.y, 17, 0, TAU); this.stroke(WHITE, 1.25, 0.9); }
@@ -286,7 +286,7 @@ export class Overlay {
    * @param {Vec2} f @param {FortClass} cls @param {string} color @param {string} title @param {number | null} hp @param {boolean} hot @param {string} [note]
    */
   fort(f, cls, color, title, hp, hot, note) {
-    const c = this.c, g = this.game, H = g.view.cam.H, px = this.pxLength(cls), foe = color === RED, r = UNITS[cls].reach ?? 0, s = this.at(f.x, g.footing({ ...f, cls }), f.z), small = 1 - smoothstep(30, 46, px), show = Math.max(hot ? 1 : 0, smoothstep(1500, 3200, H));
+    const c = this.c, g = this.game, H = g.view.cam.H, px = this.pxLength(cls), foe = color === RED, r = UNITS[cls].reach ?? 0, s = this.at(f.x, g.footing({ ...f, cls }), f.z), small = 1 - smoothstep(30 * g.fine, 46 * g.fine, px), show = Math.max(hot ? 1 : 0, smoothstep(1500, 3200, H));
     if (show > 0) {
       this.ring(f.x, f.z, r); this.stroke(color, 1.2, show * (foe ? 0.75 : 0.5), foe ? [] : [2, 6]);
       if (foe) { const n = 90, tooth = Math.min(r * 0.03, (H / (this.h ?? 1)) * 7); c.beginPath(); for (let i = 0; i < n; i++) { const a = (i / n) * TAU, p = this.at(f.x + Math.cos(a) * r, 0, f.z + Math.sin(a) * r), q = this.at(f.x + Math.cos(a) * (r - tooth), 0, f.z + Math.sin(a) * (r - tooth)); c.moveTo(p.x, p.y); c.lineTo(q.x, q.y); } this.stroke(color, 1.2, show * 0.6); }
@@ -324,7 +324,7 @@ export class Overlay {
     const title = k.cls ? UNITS[k.cls].label : k.domain === 'sub' ? 'Submarine' : k.domain === 'surface' ? 'Surface ship' : k.domain === 'land' ? 'Shore position' : 'Unknown';
     if (g.isFixed(k) && k.cls) {
       const px = this.pxLength(k.cls), sub = UNITS[k.cls].sub, p = this.at(k.x, -k.depth, k.z);
-      if (px > 26) { this.hullPath(k.cls, k.x, k.z, k.h, sub ? -k.depth : 4, 4); this.stroke(RED, hot ? 2 : 1.4, 0.95 * Math.max(0.35, this.edge(px))); } else this.glyph(p, k.h, RED, sub, hot ? 1.2 : 1);
+      if (px > 26 * g.fine) { this.hullPath(k.cls, k.x, k.z, k.h, sub ? -k.depth : 4, 4); this.stroke(RED, hot ? 2 : 1.4, 0.95 * Math.max(0.35, this.edge(px))); } else this.glyph(p, k.h, RED, sub, hot ? 1.2 : 1);
       const y = p.y + Math.max(22, px * 0.16 + 16); if (!listed) this.text(title, p.x, y, { color: RED, align: 'center', bold: true });
       if (k.hp !== null && k.hp < 0.99) { c.beginPath(); c.moveTo(p.x - 24, y + 8); c.lineTo(p.x + 24, y + 8); this.stroke(WHITE, 2, 0.35); c.beginPath(); c.moveTo(p.x - 24, y + 8); c.lineTo(p.x - 24 + 48 * k.hp, y + 8); this.stroke(RED, 2, 1); }
     } else {
@@ -386,7 +386,7 @@ export class Overlay {
       if (q.y - p.y > 9) { c.beginPath(); c.moveTo(p.x, p.y + 5); c.lineTo(q.x, q.y); this.stroke(color, 1, 0.6); c.beginPath(); c.arc(q.x, q.y, 2.4, 0, TAU); c.fillStyle = color; c.fill(); }
     }
     // Zoomed out it becomes a symbol with a turning rotor, like the vessels do.
-    const small = 1 - smoothstep(0.32, 0.6, px); if (small > 0) { c.save(); c.globalAlpha *= small; this.rotor(s, w.h, color); c.restore(); }
+    const small = 1 - smoothstep(0.32 * g.fine, 0.6 * g.fine, px); if (small > 0) { c.save(); c.globalAlpha *= small; this.rotor(s, w.h, color); c.restore(); }
     const r = Math.max(15, 11 * px * clamp(g.view.cam.H / 520, 1, 3.2)); if (hot || (on && small > 0.5)) { c.beginPath(); c.arc(s.x, s.y, r + 2, 0, TAU); this.stroke(WHITE, 1.25, hot ? 0.95 : 0.6); }
     if (!w.own) { for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.beginPath(); c.moveTo(s.x + a * r, s.y + b * (r - 6)); c.lineTo(s.x + a * r, s.y + b * r); c.lineTo(s.x + a * (r - 6), s.y + b * r); this.stroke(RED, 1.7, 1); } this.text('Helicopter', s.x + r + 6, s.y + 1, { color, bold: true }); if (dome > 4) this.text('Sonar in the water', s.x + r + 6, s.y + 15, { color, size: 11, alpha: 0.85 }); return; }
     if (w.state === 'rise' || w.state === 'land') return;

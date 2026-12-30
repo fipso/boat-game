@@ -25,6 +25,8 @@ export class Meter {
     this.sum = this.empty(); this.calm = 0; this.patience = 8; this.hold = 0;
     /** @type {{ frame: number } | null} Frame time before the last step down, to judge if it helped. */
     this.trial = null;
+    /** More to print, from whoever knows. */
+    this.note = () => '';
     this.box = document.createElement('pre'); this.box.className = 'perf'; this.box.hidden = !new URLSearchParams(location.search).has('perf'); document.body.append(this.box);
     addEventListener('keydown', (e) => { if (e.key === 'F3') { e.preventDefault(); this.box.hidden = !this.box.hidden; } });
     document.addEventListener('visibilitychange', () => { this.sum = this.empty(); });
@@ -72,6 +74,6 @@ export class Meter {
 
   print() {
     const { frame, worst, cpu, gpu } = this.shown, i = this.view.renderer.info.render, gl = this.gl, ms = (/** @type {number} */ v) => v.toFixed(1);
-    this.box.textContent = `${(1000 / frame).toFixed(0)} fps   ${ms(frame)} ms, worst ${ms(worst)}\ngraphics ${gpu === null ? 'not reported' : `${ms(gpu)} ms`}   script ${ms(cpu)} ms\n${gl.drawingBufferWidth} x ${gl.drawingBufferHeight} (${Math.round(STEPS[this.level] * 100)}%)   view ${Math.round(this.view.cam.H)}\n${(i.triangles / 1e6).toFixed(2)}M triangles   ${i.calls} draws\n${this.card}`;
+    this.box.textContent = `${(1000 / frame).toFixed(0)} fps   ${ms(frame)} ms, worst ${ms(worst)}\ngraphics ${gpu === null ? 'not reported' : `${ms(gpu)} ms`}   script ${ms(cpu)} ms\n${gl.drawingBufferWidth} x ${gl.drawingBufferHeight} (${Math.round(STEPS[this.level] * 100)}%)   view ${Math.round(this.view.cam.H)}\n${(i.triangles / 1e6).toFixed(2)}M triangles   ${i.calls} draws\n${this.card}${this.note()}`;
   }
 }
