@@ -50,8 +50,6 @@ export class Pad {
     this.down = new Map();
     /** The missile button being pulled. @type {{ id: number, x: number, y: number, n: number, moved: boolean, pulled: boolean } | null} */
     this.pull = null;
-    /** On an iPhone: where the page is scrolled to, where it was before the finger, and how often scrolling did not put the address bar away. */
-    this.scrolled = 0; this.start = 0; this.vain = 0;
     /** Runs while a card or the speed is being held. */
     this.timer = 0;
     /** When the open drum closes again. */
@@ -99,27 +97,25 @@ export class Pad {
     this.gear = el('<button class="gear touch" data-gear aria-label="Game speed">1×</button>'); $(hud.clock, '.rate').append(this.gear);
     const noise = el('<button class="touch" data-noise>Sound</button>'); $(hud.pausedNote, 'div').append(noise); noise.addEventListener('click', () => hud.openMixer(!hud.mixer.classList.contains('open')));
     // On an iPhone the page can't do it. Swiping it up puts the bar away, so there has to be something to swipe.
-    this.tall = IPHONE && !alone(); this.barred = false; this.nudges = 0; this.nudging = false; if (this.tall) { document.documentElement.classList.add('tall'); $(hud.title, '.row').after(el('<p class="bar touch">The address bar goes away when you drag the map. For the whole screen, tap Share, then Add to Home Screen.</p>')); this.bindScroll(); }
+    this.tall = IPHONE && !alone(); this.barred = false; this.nudges = 0; this.nudging = false; if (this.tall) { document.documentElement.classList.add('tall'); $(hud.title, '.row').after(el('<p class="bar touch">Swipe up here to put the address bar away. For the whole screen, tap Share, then Add to Home Screen.</p>')); this.bindScroll(); }
   }
 
   // ---- iPhones: the address bar and the notch
 
   /**
-   * An iPhone puts its address bar away when a finger scrolls the page, and nothing else does it. So as long as the bar
-   * is there, dragging the sea up or down scrolls the page and the view follows it. Once the bar is gone, drags belong
-   * to the game alone.
+   * An iPhone puts its address bar away when a finger scrolls the page, and nothing else does it. That is only allowed
+   * before the game starts. On the map the browser would take a pinch for scrolling whenever the first finger slips
+   * before the second one lands: the zoom stops and the bar comes and goes.
    */
   bindScroll() {
     let rest = 0; history.scrollRestoration = 'manual';
-    addEventListener('scroll', () => {
-      const dy = scrollY - this.scrolled, v = this.game.view; this.scrolled = scrollY; clearTimeout(rest); rest = window.setTimeout(() => { if (this.barred && scrollY - this.start > 60 && !this.game.menu) this.vain++; this.settle(); }, 500);
-      if (dy && !this.game.menu) { const x = v.width / 2, y = v.height / 2; v.dragTo(v.ground(x, y), x, y - dy); v.grab = null; }
-    }, { passive: true });
+    addEventListener('scroll', () => { clearTimeout(rest); rest = window.setTimeout(() => this.settle(), 500); }, { passive: true });
   }
+  /** Whether a finger may scroll the page: on the title, and on the notice to turn the phone. */
+  get loose() { return !!this.tall && (this.game.menu || this.upright); }
   /** Puts the page back to where it can be scrolled both ways. */
-  settle() { if (!this.tall || !this.barred || this.touches.size) return; scrollTo(0, REST); this.scrolled = this.start = scrollY; }
-  /** Lets a finger on the sea scroll the page, but only for a drag that would move the view. */
-  slack() { const g = this.game; flag(document.documentElement, 'swipe', !!this.tall && (g.menu || this.upright || (this.barred && this.vain < 3 && !g.arm && !g.aimed && g.target === null && g.fish === null))); }
+  settle() { if (this.loose && this.barred && !this.touches.size) scrollTo(0, REST); }
+  slack() { flag(document.documentElement, 'swipe', this.loose); }
   /** What the browser says the notch takes on the left and on the right, in pixels. */
   notch() { const n = this.probe; return Math.max(...['left', 'right'].map((s) => { n.style.width = `env(safe-area-inset-${s})`; return n.offsetWidth; })); }
   /**
@@ -144,7 +140,7 @@ export class Pad {
   /** Chooses between the two layouts, for a screen that was turned or resized. */
   fit() {
     const g = this.game, root = this.hud.root, w = root.clientWidth, h = root.clientHeight, on = this.forced || this.media.matches, upright = on && w < 620 && h > w; this.on = on; g.fine = on ? 0.5 : 1; flag(root, 'pad', on); flag(root, 'upright', upright); flag(document.documentElement, 'phone', on); flag(root, 'windowed', on && WHOLE && !this.forced && !document.fullscreenElement && !alone()); this.barred = !!this.tall && Math.min(screen.width, screen.height) - h > 24; flag(root, 'barred', this.barred);
-    if (this.tall) { const box = boxed(w, screen, this.notch()); flag(document.documentElement, 'boxed', box); if (box) this.nudge(); if (!this.barred) this.vain = 0; this.settle(); }
+    if (this.tall) { const box = boxed(w, screen, this.notch()); flag(document.documentElement, 'boxed', box); if (box) this.nudge(); this.settle(); }
     if (upright !== this.upright) {
       // Nobody can see the fight behind the notice, so the campaign waits.
       const s = g.session; this.upright = upright;
@@ -156,7 +152,7 @@ export class Pad {
   /** What a screenshot of `?perf` from a phone should tell. */
   report() {
     if (!this.on) return ''; const r = this.hud.root, c = getComputedStyle(r), v = window.visualViewport;
-    return `\npage ${r.clientWidth} x ${r.clientHeight}   window ${innerWidth} x ${innerHeight}   screen ${screen.width} x ${screen.height} @${devicePixelRatio}${v && v.scale !== 1 ? `   zoomed ${v.scale.toFixed(2)}` : ''}\nedges ${c.getPropertyValue('--l') && [...'lrtb'].map((k) => { this.probe.style.width = `var(--${k})`; return Math.round(this.probe.offsetWidth); }).join(' ')}   notch ${this.notch()}${document.documentElement.classList.contains('boxed') ? ', boxed' : ''}   scrolled ${Math.round(scrollY)}${this.barred ? `, bar still there after ${this.vain}` : ''}\ntouched ${this.hit || 'nothing yet'}`;
+    return `\npage ${r.clientWidth} x ${r.clientHeight}   window ${innerWidth} x ${innerHeight}   screen ${screen.width} x ${screen.height} @${devicePixelRatio}${v && v.scale !== 1 ? `   zoomed ${v.scale.toFixed(2)}` : ''}\nedges ${c.getPropertyValue('--l') && [...'lrtb'].map((k) => { this.probe.style.width = `var(--${k})`; return Math.round(this.probe.offsetWidth); }).join(' ')}   notch ${this.notch()}${document.documentElement.classList.contains('boxed') ? ', boxed' : ''}   scrolled ${Math.round(scrollY)}${this.barred ? ', bar showing' : ''}\ntouched ${this.hit || 'nothing yet'}`;
   }
 
   /** Tells the chart what the plates cover, so names and markers stay clear of them. */

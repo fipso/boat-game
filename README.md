@@ -79,7 +79,7 @@ Phones and tablets, held sideways:
 
 A drag or pinch may start on a button, only a clean tap presses it. A second finger takes back whatever the first one was doing. On a phone the group follows its first ship from the start.
 
-On Android the game takes the whole screen when you set sail. iPhones only allow that for videos: there the address bar goes away when you drag the map, and Share, then Add to Home Screen gets rid of it for good.
+On Android the game takes the whole screen when you set sail. iPhones only allow that for videos: there the address bar goes away when you swipe up on the title screen, and Share, then Add to Home Screen gets rid of it for good.
 
 ## Layout
 
